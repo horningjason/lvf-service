@@ -72,17 +72,16 @@ If you prefer to run without Docker:
 git clone https://github.com/horningjason/lvf-service
 cd lvf-service
 
-# 2. Create and activate a virtual environment
-python -m venv .venv
+# 2. Create the virtual environment (Python version comes from .python-version)
+uv venv
 
-# Windows
-.venv\Scripts\activate
+# 3. Install dependencies (deactivate any other project's venv first, see below)
+uv pip sync requirements.txt
 
-# macOS / Linux
-source .venv/bin/activate
-
-# 3. Install dependencies
-pip install -r requirements.txt
+# Activate it once per shell
+.venv\Scripts\Activate.ps1      # Windows PowerShell
+source .venv/Scripts/activate   # Windows Git Bash
+source .venv/bin/activate       # macOS / Linux
 
 # 4. Configure environment
 cp .env.example .env
@@ -94,7 +93,27 @@ python main.py
 uvicorn src.server:app --reload --host 0.0.0.0 --port 8000
 ```
 
-**Prerequisites:** Python 3.10 or later.
+**Prerequisites:** [uv](https://docs.astral.sh/uv/). It installs Python 3.14,
+the version in `.python-version` and in the `Dockerfile`'s base image; local
+and container builds deliberately use the same version. `uv pip` installs
+into whichever venv is active (`VIRTUAL_ENV`) in preference to the `.venv` in
+the current directory, so deactivate a sibling service's venv first, or pass
+`--python .venv`.
+
+**Changing dependencies.** `requirements.in` lists the packages this service
+uses directly, and is the file to edit. `requirements.txt` is generated from it
+and pins every package, indirect ones included, for Windows and Linux alike;
+do not edit it by hand. After changing `requirements.in`:
+
+```bash
+uv pip compile requirements.in --universal --python-version 3.14 -o requirements.txt
+uv pip sync requirements.txt
+```
+
+Commit both files. The `Dockerfile` installs from `requirements.txt`, so the
+image gets exactly the versions tested locally. To take newer versions of
+indirect dependencies without changing `requirements.in`, add `--upgrade` to
+the compile.
 
 ---
 
@@ -107,37 +126,38 @@ it as a pinned dependency and wires it in via `src/core_components.py`; it keeps
 app and all LoST/GIS domain logic. See `CLAUDE.md` → *Architecture — Shared i3 Core* for how the
 wiring works.
 
-**Standard install (what `pip install -r requirements.txt` does).** `requirements.txt` pins core
-directly off GitHub:
+**Standard install (what `uv pip sync requirements.txt` does).**
+`requirements.in` names core by tag, and the compiled `requirements.txt` locks
+that tag to its exact commit:
 
 ```
 i3-fe-core @ git+https://github.com/horningjason/i3-fe-core.git@v0.4.2
 ```
 
-No separate clone or setup step is needed — `pip install -r requirements.txt` resolves it like
+No separate clone or setup step is needed — `uv pip sync requirements.txt` resolves it like
 any other dependency. This does require network access to GitHub at install time. `horningjason/i3-fe-core`
 is public today, so no credentials are needed; if it's ever made private, installing will need
 auth for that host (e.g. a PAT embedded in the URL, or an SSH deploy key with the requirement
 rewritten to `git+ssh://`).
 
 **Developing against an unreleased core change.** If a change spans both repos (e.g. LVF needs a
-new core notifier before it's tagged), point `pip` at a local checkout instead of the pinned tag:
+new core notifier before it's tagged), point the venv at a local checkout instead of the pinned tag:
 
 ```powershell
 # Clone i3-fe-core as a sibling directory of lvf-service, then:
-pip uninstall i3-fe-core
-pip install -e ../i3-fe-core
+uv pip install -e ../i3-fe-core
 ```
 
 `-e` installs core in editable mode, so edits in the sibling checkout take effect on the next
-process restart — no reinstall needed. **Do not commit `requirements.txt` pointed at a local
-path** — revert it to the `git+https://...@vX.Y.Z` line before committing.
+process restart — no reinstall needed. This changes only the venv, not
+`requirements.in` or `requirements.txt`; `uv pip sync requirements.txt` puts the pinned core back.
 
 **Upgrading the pinned tag.**
 
 1. Tag the desired commit in `i3-fe-core` (or use an existing tag).
-2. Update the `@vX.Y.Z` suffix in `requirements.txt`.
-3. `pip install -r requirements.txt` (or rebuild the Docker image).
+2. Update the `@vX.Y.Z` suffix in `requirements.in` and recompile `requirements.txt`
+   (see *Changing dependencies*).
+3. `uv pip sync requirements.txt` (or rebuild the Docker image).
 4. Run `python -m tests.regression.runner` — it exercises every core-backed code path (logging,
    state notifications, SIP, discrepancy reporting) indirectly through `handle_find_service()`.
 5. Smoke-test what the regression suite doesn't cover directly: `tests/smoke/sip_smoke.py` (SIP

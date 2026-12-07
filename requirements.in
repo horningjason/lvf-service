@@ -1,0 +1,31 @@
+# i3 shared core (pinned to GitHub tag)
+i3-fe-core @ git+https://github.com/horningjason/i3-fe-core.git@v0.4.2
+
+# Core service
+fastapi==0.136.1
+uvicorn==0.46.0
+gunicorn==23.0.0
+python-dotenv==1.2.2
+pydantic==2.13.4
+lxml==6.1.0
+
+# Metrics
+prometheus_client==0.25.0
+
+# GIS / spatial
+geopandas==1.1.3
+shapely==2.1.2
+pyogrio==0.12.1
+
+# NTP
+ntplib==0.4.0
+
+# DNS (U-NAPTR resolution for LVF_PARENT_URI)
+dnspython==2.7.0
+
+# SIP
+sipmessage==0.7.1
+
+# Testing
+pytest==9.0.3
+httpx==0.28.1

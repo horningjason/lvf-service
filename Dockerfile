@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.14-slim
 
 # Install GDAL system libraries required by geopandas/pyogrio/shapely
 RUN apt-get update && apt-get install -y --no-install-recommends \
