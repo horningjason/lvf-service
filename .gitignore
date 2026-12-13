@@ -54,3 +54,16 @@ references/**/*.txt
 
 # Cache generated at startup
 data/*.cache.json
+
+# Local server run output
+server_output.log
+
+# --- Secrets, certs and large data (hardening) ---
+.env.*
+*.gpkg
+*.cache.json
+*.pem
+*.key
+*.crt
+!.env.example
+!data/child_lvf_data.gpkg
