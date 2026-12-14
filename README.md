@@ -1,7 +1,7 @@
 # LVF — Location Validation Function
 
 This repository contains an open reference implementation of the NG9-1-1 Location Validation Function (LVF) 
-as specified in `references/LVF_Algorithm_Specification_v79.docx`. Validates civic PIDF-LO addresses against provisioned
+as specified in the LVF Algorithm Specification (currently v82). Validates civic PIDF-LO addresses against provisioned
 GIS data using the LoST protocol (RFC 5222). The implementation can be configured to run as a child, parent, 
 root AMS or forest guide.  When operating in forest guide mode, the service is only configured to support
 queries relevant to LVF and location validation.
@@ -168,8 +168,9 @@ process restart — no reinstall needed. This changes only the venv, not
 
 ## Running: Single Worker vs. Multiple Workers
 
-The LVF supports running multiple worker processes on a single machine. Every node type
-**except the Forest Guide** can run multi-worker. With `LVF_WORKERS` unset or `=1`, the
+The LVF supports running multiple worker processes on a single machine. Every node type,
+including the Forest Guide, can run multi-worker (a Forest Guide gains no CPU-parallelism
+benefit; see the note below). With `LVF_WORKERS` unset or `=1`, the
 service behaves **exactly** like the previous single-process deployment — same validation,
 routing, recursion, and coverage results.
 
@@ -294,7 +295,7 @@ Copy `.env.example` to `.env` and configure:
 | `LVF_SYNC_CHILDREN` | No | — | Comma-separated child LVF `/sync` URLs to pull coverage from on startup. Makes this node a LoST-Sync parent |
 | `LVF_SYNC_SOURCE_ID_CIVIC` | No | — | Stable UUID for this node's civic coverage region push to parent. Required to push; unused if `LVF_PARENT_URI` is unset |
 | `LVF_SYNC_SOURCE_ID_GEODETIC` | No | — | Stable UUID for this node's geodetic coverage region push to parent. Required to push; unused if `LVF_PARENT_URI` is unset |
-| `LVF_SYNC_ALLOWED_SOURCES` | **Yes, for federation** | — | Allowlist of the `(source, sourceId)` pairs this node accepts coverage mappings for, enforced on **both** ingestion paths: inbound `/sync` `pushMappings` and outbound `LVF_SYNC_CHILDREN` pulls. RFC 6739 keys the coverage store on the pair carried *inside the mapping*, which the sending peer asserts; mTLS authenticates the channel but does not establish that the peer may speak for the identity it claims. Child coverage drives routing before Gate 0 and the mapping's own `<uri>` names the destination, so without this any peer holding a certificate that chains to `LVF_TLS_CA_FILE` can point another child's territory at a server of its choosing. Format: comma-separated `source|sourceId[|peerIdentity]` records; `source` and `sourceId` match **exactly and case-sensitively**, because the coverage store matches them that way and a looser comparison would admit a case-variant pair as a separate entry. The optional third field is parsed and retained but **not yet enforced** — uvicorn implements no ASGI TLS extension, so the verified client certificate is unreachable at the application layer (see Appendix A.11 of the algorithm specification). **FAIL-CLOSED:** unset or empty accepts nothing — every inbound `pushMappings` is answered with `<forbidden>` and every pulled mapping is skipped. A startup WARNING names this variable when unset, so an inert federation is never silent. Leave unset only on a node with no federation role. Covered by `tests/security/test_sync_source_allowlist.py` |
+| `LVF_SYNC_ALLOWED_SOURCES` | **Yes, for federation** | — | Allowlist of the `(source, sourceId)` pairs this node accepts coverage mappings for, enforced on **both** ingestion paths (inbound `/sync` `pushMappings` and outbound `LVF_SYNC_CHILDREN` pulls) and on entries reloaded from the persisted child coverage store, which are dropped from routing and removed at the store's next write if no longer permitted. RFC 6739 keys the coverage store on the pair carried *inside the mapping*, which the sending peer asserts; mTLS authenticates the channel but does not establish that the peer may speak for the identity it claims. Child coverage drives routing before Gate 0 and the mapping's own `<uri>` names the destination, so without this any peer holding a certificate that chains to `LVF_TLS_CA_FILE` can point another child's territory at a server of its choosing. Format: comma-separated `source|sourceId[|peerIdentity]` records; `source` and `sourceId` match **exactly and case-sensitively**, because the coverage store matches them that way and a looser comparison would admit a case-variant pair as a separate entry. The optional third field is parsed and retained but **not yet enforced** — uvicorn implements no ASGI TLS extension, so the verified client certificate is unreachable at the application layer (see Appendix A.11 of the algorithm specification). **FAIL-CLOSED:** unset or empty accepts nothing — every inbound `pushMappings` is answered with `<forbidden>` and every pulled mapping is skipped. A startup WARNING names this variable when unset, so an inert federation is never silent. Leave unset only on a node with no federation role. Covered by `tests/security/test_sync_source_allowlist.py` |
 | **Root AMS Mode** | | | |
 | `LVF_ROOT_AMS` | No | `false` | When `true`, activates Root AMS mode. Suppresses programmatic GIS-derived push to `LVF_PARENT_URI` and instead pushes operator-declared coverage from provisioning files to `LVF_FOREST_GUIDE_URI`. Out-of-coverage redirect/recursion via `LVF_PARENT_URI` is unaffected |
 | `LVF_FOREST_GUIDE_URI` | No | — | U-NAPTR application unique string (DNS name) identifying the Forest Guide — e.g. `lvf-fg.example.com`. Resolved via U-NAPTR on first use; `/sync` is appended internally. Must not include a path or scheme. Only used when `LVF_ROOT_AMS=true` |
