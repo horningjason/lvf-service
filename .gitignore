@@ -67,3 +67,5 @@ server_output.log
 *.crt
 !.env.example
 !data/child_lvf_data.gpkg
+
+uv.lock
