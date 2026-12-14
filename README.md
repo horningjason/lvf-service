@@ -301,7 +301,7 @@ Copy `.env.example` to `.env` and configure:
 | **Forest Guide Mode** | | | |
 | `LVF_FOREST_GUIDE_MODE` | No | `false` | When `true`, this node operates as a Forest Guide: GIS validation is skipped, all requests are redirected to the matching child LVF, and `LVF_PARENT_URI` is ignored |
 | **NTP** | | | |
-| `LVF_NTP_SERVER` | No | `pool.ntp.org` | Hostname of the NTP server. Core's `NtpClient` always starts at startup (logs `is_healthy`/`offset`); time-sensitive fields use NTP-derived time and query failures fall back to the system clock |
+| `LVF_NTP_SERVER` | No | `pool.ntp.org` | One NTP server, or a comma-separated list of servers (hostnames or IP addresses) tried in order. Core's `NtpClient` always starts at startup (logs `is_healthy`/`offset`); time-sensitive fields use NTP-derived time and query failures fall back to the system clock |
 | **i3 Logging** | | | |
 | `LVF_LOGGING_SERVICE_URI` | No | — | URI of an i3 Logging Service to POST LogEvents to. When unset, events are emitted to Python standard logging only |
 | **Discrepancy Reporting** | | | |

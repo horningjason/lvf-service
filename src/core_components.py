@@ -76,6 +76,13 @@ from src.utils import outbound_ssl_context
 _TLS_MODES = {"disabled": TLSMode.OFF, "tls": TLSMode.TLS, "mtls": TLSMode.MTLS}
 
 
+def _ntp_servers_from_env() -> list[str]:
+    """Parse comma-separated LVF_NTP_SERVER into a list, defaulting to ["pool.ntp.org"]."""
+    raw = os.environ.get("LVF_NTP_SERVER", "pool.ntp.org")
+    servers = [s.strip() for s in raw.split(",") if s.strip()]
+    return servers or ["pool.ntp.org"]
+
+
 def build_tls_settings() -> TLSSettings:
     """Build TLSSettings from LVF_TLS_* (mirrors main.py/gunicorn.conf.py/
     server.py's own listener TLS config). Does not re-validate file
@@ -169,7 +176,7 @@ def build_core_components() -> CoreComponents:
     )
     settings = CoreSettings(
         log_level=os.environ.get("LVF_LOG_LEVEL", "INFO"),
-        ntp_servers=[os.environ.get("LVF_NTP_SERVER", "pool.ntp.org")],
+        ntp_servers=_ntp_servers_from_env(),
         tls=build_tls_settings(),
     )
 

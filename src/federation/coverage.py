@@ -400,7 +400,8 @@ def _warn_if_no_allowed_sources() -> None:
         "%s is not set — LoST-Sync federation is INERT on this node: every "
         "inbound pushMappings will be rejected and every pulled mapping "
         "skipped. Set it to the 'source|sourceId' pairs this node accepts "
-        "(see .env.example) for federation to function.",
+        "(see .env.example) for federation to function. On a leaf node with "
+        "no children this is expected and the variable may be left unset.",
         _ALLOWED_SOURCES_VAR,
     )
 

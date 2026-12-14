@@ -295,15 +295,21 @@ def run_tests(test_names: list[str] | None = None) -> int:
 
     all_xml_files = sorted(f for f in TESTS_DIR.glob("*.xml") if _TEST_ID_RE.match(f.stem))
 
-    # Auto-seed only when every discoverable test lacks a golden file (first-run scenario).
-    # Partial absence (some goldens present, some not) is intentional and left as SKIP.
+    # No auto-seeding: a baseline seeded here, in whatever environment the runner
+    # happens to execute in, would then "pass" against itself and prove nothing.
+    # Golden files are created only deliberately (tests.regression.seed). When every
+    # discoverable test lacks a golden, fail; partial absence is still left as SKIP.
     if all_xml_files and not any(
         (GOLDEN_DIR / f"{f.stem}.golden.xml").exists() for f in all_xml_files
     ):
-        print("No golden files found — seeding baseline automatically...")
-        from tests.regression import seed as _seed_mod
-        _seed_mod.seed(names=None, force=False)
-        print("Seeding complete — running tests...")
+        print(
+            f"ERROR: no golden files found in {GOLDEN_DIR}. Golden files are "
+            "environment-local and are never created automatically. Seed a baseline "
+            "deliberately with `python -m tests.regression.seed` from a known-good "
+            "live stack, then re-run.",
+            file=sys.stderr,
+        )
+        return 1
 
     xml_files = all_xml_files
     if test_names:
