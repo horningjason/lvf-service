@@ -70,6 +70,9 @@ def _read_child_coverage_file() -> list[dict]:
     """Read and parse the coverage file into a FRESH list.
 
     Returns an empty list if the file is absent, unreadable, or not a JSON array.
+    The result is allowlist-filtered (_filter_permitted_entries, §3.7.2): entries
+    whose (source, sourceId) pair is not currently permitted by
+    LVF_SYNC_ALLOWED_SOURCES are omitted.
     Does not touch any global — callers decide whether/how to publish the result.
     """
     path = _child_coverage_path()
@@ -78,7 +81,7 @@ def _read_child_coverage_file() -> list[dict]:
     try:
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
-        return data if isinstance(data, list) else []
+        return _filter_permitted_entries(data) if isinstance(data, list) else []
     except Exception as exc:
         log.warning("LoST-Sync: could not load child coverage store from %s: %s", path, exc)
         return []
@@ -92,7 +95,7 @@ def _load_child_coverage() -> None:
     try:
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
-        fresh = data if isinstance(data, list) else []
+        fresh = _filter_permitted_entries(data) if isinstance(data, list) else []
     except Exception as exc:
         log.warning("LoST-Sync: could not load child coverage store from %s: %s", path, exc)
         return
@@ -400,6 +403,51 @@ def _warn_if_no_allowed_sources() -> None:
         "(see .env.example) for federation to function.",
         _ALLOWED_SOURCES_VAR,
     )
+
+
+def _filter_permitted_entries(entries: list[dict]) -> list[dict]:
+    """Return a NEW list of only the entries whose (source, sourceId) pair is
+    currently permitted by LVF_SYNC_ALLOWED_SOURCES. The input is never mutated.
+
+    §3.7.2: an entry reloaded from the persisted child coverage store whose
+    (source, sourceId) pair is not currently permitted MUST NOT be used for
+    routing or included in a getMappingsResponse, and is removed from the store
+    at its next write. Applying this filter on every read path enforces all
+    three: the dropped entry never reaches _child_coverage, and because
+    _with_coverage_write() saves the filtered list, the next write removes it
+    from disk.
+
+    Root AMS provisioning entries are exempt because they are operator-authored,
+    but that exemption is structural rather than coded here. Every read path
+    applies this filter first, and _reapply_ams_provisioning() /
+    _load_ams_provisioning() re-assert the provisioning entries afterward, so a
+    root AMS's own entries are restored even though they are not on its
+    allowlist. Because those own entries are re-asserted rather than removed,
+    dropping them is logged at DEBUG, not WARNING; they are identified by
+    source == runtime_state._server_uri rather than by _ams_provisioning_cache,
+    since _load_child_coverage() runs before _load_ams_provisioning() at startup,
+    when that cache is still empty.
+    """
+    kept: list[dict] = []
+    for entry in entries:
+        source = entry.get("source", "")
+        source_id = entry.get("source_id", "")
+        if _is_source_permitted(source, source_id):
+            kept.append(entry)
+        elif runtime_state._root_ams and source == runtime_state._server_uri:
+            log.debug(
+                "LoST-Sync: root AMS own entry source=%s sourceId=%s omitted on read — "
+                "re-asserted from provisioning files",
+                source, source_id,
+            )
+        else:
+            log.warning(
+                "LoST-Sync: dropping persisted coverage entry source=%s sourceId=%s — "
+                "pair not permitted by LVF_SYNC_ALLOWED_SOURCES (§3.7.2); it will be "
+                "removed from the store at its next write",
+                source, source_id,
+            )
+    return kept
 
 
 def _upsert_child_coverage(parsed: dict, target: Optional[list] = None) -> bool:

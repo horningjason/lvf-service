@@ -24,6 +24,7 @@ Appendix A.11 records what closes it.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 
@@ -329,7 +330,9 @@ def test_forged_delete_is_rejected(sync_env, monkeypatch):
     would close overwrite while leaving deletion open — an attacker could erase a
     child's coverage and black-hole its territory. child2's entry is present but
     not allowlisted here, which is what a stale store looks like after an
-    allowlist is narrowed."""
+    allowlist is narrowed. Under §3.7.2 (v82) such an entry is also filtered
+    out on read, so its survival is asserted against the raw persisted file
+    rather than through store()."""
     allow(monkeypatch, CHILD1 + "|" + CHILD1_ID)
     seed_store(
         [
@@ -348,7 +351,11 @@ def test_forged_delete_is_rejected(sync_env, monkeypatch):
     assert b"<forbidden" in response.body
     assert b"notDeleted" not in response.body
     assert store() == before
-    assert (CHILD2, CHILD2_ID) in keys(store()), "entry was deleted by a forged push"
+    with open(fed_coverage._child_coverage_path(), encoding="utf-8") as f:
+        raw = json.load(f)
+    assert (CHILD2, CHILD2_ID) in keys(raw), "entry was deleted by a forged push"
+    assert (CHILD2, CHILD2_ID) not in keys(store()), \
+        "non-allowlisted persisted entry visible on read (§3.7.2, v82)"
 
 
 # ===========================================================================
