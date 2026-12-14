@@ -32,6 +32,14 @@ from src.logging.logger import emit_log_event, make_query_event, make_response_e
 
 log = logging.getLogger(__name__)
 
+
+def _describe_exc(exc: BaseException) -> str:
+    """Exception type name, plus its message when non-empty, so a log line
+    never ends with an empty cause (several httpx errors have empty str())."""
+    msg = str(exc)
+    return f"{type(exc).__name__}: {msg}" if msg else type(exc).__name__
+
+
 # Long-running LoST-Sync retry tasks spawned by _startup_sync() (one per
 # configured child, plus parent-push and/or Forest-Guide-push). Each retries
 # indefinitely (exponential backoff up to _SYNC_BACKOFF_CAP seconds) while its
@@ -575,7 +583,7 @@ async def _push_coverage_to_parent() -> bool:
         except Exception as exc:
             log.warning(
                 "LoST-Sync: failed to push %s coverage to parent %s: %s",
-                label, parent_sync_uri, exc,
+                label, parent_sync_uri, _describe_exc(exc),
             )
             all_ok = False
 
@@ -685,7 +693,7 @@ async def _push_coverage_to_fg(changed_profiles: Optional[set] = None) -> bool:
                 log.warning("AMS: push %s to Forest Guide %s returned HTTP %d", label, runtime_state._forest_guide_uri, resp.status_code)
                 all_ok = False
         except Exception as exc:
-            log.warning("AMS: failed to push %s coverage to Forest Guide %s: %s", label, runtime_state._forest_guide_uri, exc)
+            log.warning("AMS: failed to push %s coverage to Forest Guide %s: %s", label, runtime_state._forest_guide_uri, _describe_exc(exc))
             all_ok = False
 
     return attempted and all_ok
@@ -796,7 +804,7 @@ async def _pull_from_child(child_entry: str) -> bool:
         return True
 
     except Exception as exc:
-        log.warning("LoST-Sync: failed to pull from %s: %s", child_sync_url, exc)
+        log.warning("LoST-Sync: failed to pull from %s: %s", child_sync_url, _describe_exc(exc))
         return False
 
 
@@ -823,7 +831,7 @@ async def _retry_sync_op(label: str, coro_fn) -> None:
         except Exception as exc:
             log.warning(
                 "LoST-Sync: %s failed (attempt %d): %s — retrying in %ds",
-                label, attempt, exc, delay,
+                label, attempt, _describe_exc(exc), delay,
             )
         else:
             if ok:
