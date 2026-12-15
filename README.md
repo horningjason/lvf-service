@@ -257,6 +257,10 @@ The server requires a GeoPackage containing three layer types:
 Layer names are configurable via `.env` (see [Environment Variables](#environment-variables)).
 Field names must conform to NENA-STA-006.3 standardized names — no field mapping is performed.
 
+**Planned changes.** The LVF derives planned-change ChangeSets (spec §3.12) from SSAP and RCL records whose `Expire` field is set, ordered by `DateUpdate`. A record with no known expiration should leave `Expire` **empty**; a placeholder far-future date such as `3000-01-01` is published to every planned-change client as a planned change.
+
+**GIS cache.** Parsed GIS data is cached next to the GeoPackage as `<gpkg_stem>.lvf.cache.json` (e.g. `data/child_lvf_data.lvf.cache.json`) and reused while the `.gpkg` is unchanged. **Delete the cache whenever you upgrade to a version that changes GIS parsing** — otherwise fields added by the new version load as empty from the stale cache. v83 is such a version: it adds `DateUpdate` to SSAP/RCL records, which planned-change ordering depends on. The cache rebuilds automatically on the next start.
+
 ---
 
 ## Environment Variables
@@ -485,6 +489,8 @@ Exit code is `0` if all pass, `1` if any fail or a golden file is missing.
 
 See `tests/regression/README.md` for full details on seeding golden files.
 
+The `PC-*` tests exercise the planned change poll interface through a test-only request form (`<plannedChangeTest>` in namespace `urn:lvf:test:plannedChange`, handled by `tests/regression/_planned_change.py`); their goldens wrap each response with its HTTP status.
+
 ---
 
 ## API
@@ -500,6 +506,9 @@ See `tests/regression/README.md` for full details on seeding golden files.
 | `GET` | `/coverage/civic/explain` | Diagnose RCL segment coverage for a given admin hierarchy |
 | `GET` | `/metrics` | Prometheus exposition-format metrics (operations tooling only — no spec/protocol impact). Correct under multi-worker via prometheus_client multiprocess mode; see [Metrics](#metrics) below |
 | `GET` | `/lost/Versions`, `/sync/Versions`, `/dr/Versions` | i3 §4.12 `Versions` entry point, one per web service (`/dr/Versions` only when `LVF_ENABLE_DR_SERVICE=true`). Reports `LVF_VERSION_MAJOR.LVF_VERSION_MINOR` and `LVF_BUILD_FINGERPRINT` |
+| `GET` | `/LoST/Versions` | Planned change poll interface (draft-ietf-ecrit-lost-planned-changes-18 §8; spec §3.12) — supported interface versions (`1.0`). Note the capital-`L` `/LoST/` prefix: these paths come from the draft and are distinct from the i3 §4.12 `/lost/Versions` entry point above |
+| `GET` | `/LoST/v1/PlannedChangePoll` | Planned change poll (spec §3.12) — optional `changeSetId` query parameter; returns the changeSetIds that follow it, oldest first (all of them when absent or undecodable). `application/xml`. `503` during a GIS reload. Subject to per-source load shedding |
+| `GET` | `/LoST/v1/GetChangeSet` | Planned change ChangeSet (spec §3.12) — `changeSetId` query parameter; `400` if missing, `404` if unknown, `503` during a GIS reload. `application/xml` |
 
 ---
 
@@ -542,6 +551,7 @@ src/                        Application source
     list_services_by_location.py  listServicesByLocation — geodetic-2d and civic
     get_service_boundary.py getServiceBoundary stub (notFound)
     load_shed.py            Load shedding (§3.11.5) and ServiceState debounce (§3.11.6)
+    planned_change.py       Planned change poll interface (§3.12): ChangeSet derivation, ordering, XML
     wire/                   LoST/GML XML serialization + response assembly
   validation/               Three-gate algorithm
     gate0.py / gate1.py / gate2.py   Gates 0–2 (URN/boundary, structural, progressive filter)
