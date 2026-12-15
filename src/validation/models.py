@@ -235,6 +235,7 @@ class SSAPRecord(BaseModel):
     # Temporal validity (STA-006.3 §3.8)
     effective: Optional[str] = None
     expire:    Optional[str] = None
+    date_update: Optional[str] = None   # STA-006.3 DateUpdate (required field); orders planned-change ChangeSets (spec §3.12.4)
 
     geometry: Optional[Point] = None
 
@@ -296,6 +297,7 @@ class RCLRecord(BaseModel):
     # Temporal validity (STA-006.3 §3.8)
     effective: Optional[str] = None
     expire:    Optional[str] = None
+    date_update: Optional[str] = None   # STA-006.3 DateUpdate (required field); orders planned-change ChangeSets (spec §3.12.4)
 
     geometry: Optional[LineString] = None
     fid:      Optional[int] = None   # GeoPackage feature ID (diagnostic use)

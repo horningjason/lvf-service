@@ -149,6 +149,7 @@ def row_to_ssap(row: pd.Series) -> SSAPRecord:
         postcodeex=get(row, "PostCodeEx"),
         effective=get(row, "Effective"),
         expire=get(row, "Expire"),
+        date_update=get(row, "DateUpdate"),
         geometry=geom_or_none(row),
     )
 
@@ -198,6 +199,7 @@ def row_to_rcl(row: pd.Series, fid: Optional[int] = None) -> RCLRecord:
         postcode_r=get(row, "PostCode_R"),
         effective=get(row, "Effective"),
         expire=get(row, "Expire"),
+        date_update=get(row, "DateUpdate"),
         geometry=geom,
         fid=fid,
         nguid=get(row, "NGUID"),

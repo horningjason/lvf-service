@@ -25,6 +25,7 @@ import src.lost.find_service as _fs
 from src import runtime_state
 from src.lost.find_service import handle_find_service, initialize, _parent_uri, _server_uri, _validate_schema  # noqa: F401 — re-exported for tests
 from src.lost import list_services, list_services_by_location, get_service_boundary, load_shed
+from src.lost import planned_change
 from src.gis import provisioning as gis_provisioning
 from src.observability import metrics
 from src.validation.models import CivicCoverageEntry
@@ -546,3 +547,47 @@ async def lost_endpoint(request: Request) -> Response:
     finally:
         if concurrency_acquired:
             load_shed.release_concurrency()
+
+
+# ---------------------------------------------------------------------------
+# Planned change poll interface (spec §3.12.1)
+# ---------------------------------------------------------------------------
+
+def _planned_change_shed(request: Request) -> Optional[Response]:
+    """Per-source load-shedding check, identical to the /lost route's (spec §3.11.5)."""
+    source_ip = request.client.host if request.client else None
+    shed_reason = load_shed.check(source_ip)
+    if shed_reason is not None:
+        return Response(
+            content=f'{{"error": "rate_limited", "reason": "{shed_reason}"}}',
+            status_code=429,
+            media_type="application/json",
+        )
+    return None
+
+
+@app.get("/LoST/Versions")
+async def planned_change_versions(request: Request) -> Response:
+    shed = _planned_change_shed(request)
+    if shed is not None:
+        return shed
+    status, xml = planned_change.versions()
+    return Response(content=xml, status_code=status, media_type="application/xml")
+
+
+@app.get("/LoST/v1/PlannedChangePoll")
+async def planned_change_poll(request: Request, changeSetId: Optional[str] = None) -> Response:
+    shed = _planned_change_shed(request)
+    if shed is not None:
+        return shed
+    status, xml = planned_change.poll(changeSetId)
+    return Response(content=xml, status_code=status, media_type="application/xml")
+
+
+@app.get("/LoST/v1/GetChangeSet")
+async def planned_change_get_change_set(request: Request, changeSetId: Optional[str] = None) -> Response:
+    shed = _planned_change_shed(request)
+    if shed is not None:
+        return shed
+    status, xml = planned_change.get_change_set(changeSetId)
+    return Response(content=xml, status_code=status, media_type="application/xml")
