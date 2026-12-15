@@ -32,6 +32,9 @@ def _dispatch(xml_bytes: bytes) -> bytes:
         root = etree.fromstring(xml_bytes)
     except etree.XMLSyntaxError:
         return handle_find_service(xml_bytes)
+    from tests.regression import _planned_change
+    if _planned_change.is_request(root):
+        return _planned_change.run(root)
     tag = root.tag
     if tag == f"{{{_NS_LOST}}}listServices":
         return list_services.handle(xml_bytes)

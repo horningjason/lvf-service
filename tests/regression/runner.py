@@ -52,6 +52,9 @@ def _dispatch(xml_bytes: bytes) -> bytes:
         root = etree.fromstring(xml_bytes)
     except etree.XMLSyntaxError:
         return handle_find_service(xml_bytes)
+    from tests.regression import _planned_change
+    if _planned_change.is_request(root):
+        return _planned_change.run(root)
     tag = root.tag
     if tag == f"{{{_NS_LOST}}}listServices":
         return list_services.handle(xml_bytes)
@@ -123,6 +126,38 @@ def _extract_complete_location(root: etree._Element) -> dict | None:
 def _parse_outcome(xml_bytes: bytes) -> dict:
     """Extract comparable fields from a response XML blob."""
     root = etree.fromstring(xml_bytes)
+
+    if root.tag == "{urn:lvf:test:plannedChange}plannedChangeResult":
+        P = "{urn:ietf:params:xml:ns:lostPlannedChange1}"
+        child = root[0] if len(root) else None
+        body = etree.QName(child).localname if child is not None else None
+        ids = None
+        change_set = None
+        versions = None
+        if body == "PlannedChangeIdList":
+            ids = [(el.text or "") for el in child.findall(f"{P}changeSetId")]
+        elif body == "ChangeSet":
+            change_set = {
+                "id":        child.findtext(f"{P}changeSetId"),
+                "effective": child.findtext(f"{P}changeSetEffective"),
+                "elements":  [
+                    (le.findtext(f"{P}namespace"), le.findtext(f"{P}caType"), le.findtext(f"{P}value"))
+                    for le in child.iter(f"{P}locationElement")
+                ],
+            }
+        elif body == "VersionsArray":
+            versions = [
+                (v.findtext(f"{P}major"), v.findtext(f"{P}minor"))
+                for v in child.findall(f"{P}versions")
+            ]
+        return {
+            "outcome":    "plannedChange",
+            "status":     root.get("status"),
+            "body":       body,
+            "ids":        ids,
+            "change_set": change_set,
+            "versions":   versions,
+        }
 
     if root.tag == f"{{{_NS_LOST}}}findServiceResponse":
         lv = root.find(f"{{{_NS_LOST}}}locationValidation")
@@ -196,6 +231,12 @@ def _diff(actual: dict, golden: dict) -> list[str]:
             f"outcome: got '{actual.get('outcome')}', expected '{golden.get('outcome')}'"
         )
         return diffs  # sub-fields are meaningless when the outcome type differs
+
+    if actual.get("outcome") == "plannedChange":
+        for k in ("status", "body", "ids", "change_set", "versions"):
+            if actual.get(k) != golden.get(k):
+                diffs.append(f"{k}: got {actual.get(k)!r}, expected {golden.get(k)!r}")
+        return diffs
 
     if actual.get("outcome") == "redirect":
         if actual.get("target") != golden.get("target"):
