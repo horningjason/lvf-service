@@ -223,6 +223,13 @@ def _attempt_handshake(port: int, ctx: ssl.SSLContext, timeout: float = 5.0) -> 
         return False, f"{type(exc).__name__}: {exc}"
 
 
+def _assert_real_200(ok: bool, detail: str, msg: str) -> None:
+    """Acceptance means a genuine HTTP 200 from the test app, not merely
+    some non-empty bytes (which a 4xx/5xx would also produce)."""
+    assert ok, msg
+    assert detail.startswith("HTTP/1.1 200"), f"{msg}; status line was: {detail[:80]!r}"
+
+
 def _mtls_env(pki) -> dict:
     return {
         "LVF_TLS_MODE": "mtls",
@@ -265,8 +272,7 @@ def test_uvicorn_trusted_client_cert_is_accepted(tls_pki):
             client_key=tls_pki.trusted_client_key,
         )
         ok, detail = _attempt_handshake(port, ctx)
-    assert ok, f"expected the handshake to succeed for a CA-signed client cert; got: {detail}"
-    assert "200" in detail or "ok" in detail.lower()
+    _assert_real_200(ok, detail, f"expected the handshake to succeed for a CA-signed client cert; got: {detail}")
 
 
 def test_uvicorn_tls_1_1_is_rejected(tls_pki):
@@ -423,7 +429,7 @@ def test_gunicorn_trusted_client_cert_is_accepted(tls_pki):
             client_key=tls_pki.trusted_client_key,
         )
         ok, detail = _attempt_handshake(port, ctx)
-    assert ok, f"a CA-signed client cert should always be accepted; got: {detail}"
+    _assert_real_200(ok, detail, f"a CA-signed client cert should always be accepted; got: {detail}")
 
 
 @requires_gunicorn
@@ -435,10 +441,9 @@ def test_gunicorn_cert_optional_fallback_does_not_enforce(tls_pki):
     documented (lack of) behaviour, not a surprise either way."""
     with _gunicorn_server(_mtls_env(tls_pki), cert_optional_fallback=True) as port:
         ok, detail = _attempt_handshake(port, _client_context(tls_pki.ca_cert))
-    assert ok, (
+    _assert_real_200(ok, detail,
         f"expected the CERT_OPTIONAL fallback to accept a no-cert connection "
-        f"— if this now rejects, core's gunicorn_mode contract changed; got: {detail}"
-    )
+        f"— if this now rejects, core's gunicorn_mode contract changed; got: {detail}")
 
 
 @requires_gunicorn
