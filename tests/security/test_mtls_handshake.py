@@ -217,6 +217,8 @@ def _attempt_handshake(port: int, ctx: ssl.SSLContext, timeout: float = 5.0) -> 
                 if not data:
                     return False, "handshake returned but connection closed with no data (post-handshake rejection)"
                 return True, data.decode(errors="replace")
+    except TimeoutError as exc:
+        return False, f"TIMEOUT: {type(exc).__name__}: {exc}"
     except ssl.SSLError as exc:
         return False, f"SSLError: {exc}"
     except (ConnectionResetError, ConnectionAbortedError, OSError) as exc:
@@ -228,6 +230,15 @@ def _assert_real_200(ok: bool, detail: str, msg: str) -> None:
     some non-empty bytes (which a 4xx/5xx would also produce)."""
     assert ok, msg
     assert detail.startswith("HTTP/1.1 200"), f"{msg}; status line was: {detail[:80]!r}"
+
+
+def _assert_rejected(ok: bool, detail: str, msg: str) -> None:
+    """Rejection means the server actively refused (TLS alert, reset, or
+    post-handshake close) — not that it hung until our client timed out."""
+    assert not ok, msg
+    assert not detail.startswith("TIMEOUT:"), (
+        f"{msg}; INCONCLUSIVE — the server hung instead of rejecting: {detail}"
+    )
 
 
 def _mtls_env(pki) -> dict:
@@ -250,7 +261,7 @@ def test_uvicorn_no_client_cert_is_rejected(tls_pki):
     history found silently passing (CERT_OPTIONAL) before this wiring."""
     with _uvicorn_server(_mtls_env(tls_pki)) as port:
         ok, detail = _attempt_handshake(port, _client_context(tls_pki.ca_cert))
-    assert not ok, f"expected the handshake to be rejected with no client cert; got: {detail}"
+    _assert_rejected(ok, detail, f"expected the handshake to be rejected with no client cert; got: {detail}")
 
 
 def test_uvicorn_untrusted_client_cert_is_rejected(tls_pki):
@@ -261,7 +272,7 @@ def test_uvicorn_untrusted_client_cert_is_rejected(tls_pki):
             client_key=tls_pki.untrusted_client_key,
         )
         ok, detail = _attempt_handshake(port, ctx)
-    assert not ok, f"expected the handshake to be rejected for an untrusted client cert; got: {detail}"
+    _assert_rejected(ok, detail, f"expected the handshake to be rejected for an untrusted client cert; got: {detail}")
 
 
 def test_uvicorn_trusted_client_cert_is_accepted(tls_pki):
@@ -285,7 +296,7 @@ def test_uvicorn_tls_1_1_is_rejected(tls_pki):
             maximum_version=ssl.TLSVersion.TLSv1_1,
         )
         ok, detail = _attempt_handshake(port, ctx)
-    assert not ok, f"expected a TLS-1.1-capped handshake to be rejected; got: {detail}"
+    _assert_rejected(ok, detail, f"expected a TLS-1.1-capped handshake to be rejected; got: {detail}")
 
 
 def test_uvicorn_non_pfs_cipher_is_rejected(tls_pki):
@@ -309,7 +320,7 @@ def test_uvicorn_non_pfs_cipher_is_rejected(tls_pki):
             ciphers="AES128-SHA",
         )
         ok, detail = _attempt_handshake(port, ctx)
-    assert not ok, f"expected a non-PFS-cipher-only handshake to be rejected; got: {detail}"
+    _assert_rejected(ok, detail, f"expected a non-PFS-cipher-only handshake to be rejected; got: {detail}")
 
 
 def test_uvicorn_disabled_mode_serves_plaintext(tls_pki):
@@ -319,7 +330,7 @@ def test_uvicorn_disabled_mode_serves_plaintext(tls_pki):
         with socket.create_connection(("127.0.0.1", port), timeout=5.0) as sock:
             sock.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
             data = sock.recv(200)
-    assert b"200" in data or b"ok" in data.lower()
+    assert data.startswith(b"HTTP/1.1 200"), f"expected a plaintext HTTP 200; got: {data[:80]!r}"
 
 
 # ---------------------------------------------------------------------------
@@ -406,6 +417,11 @@ def test_gunicorn_no_client_cert_is_rejected_concurrently(tls_pki):
         f"disables the very enforcement this measures. First accepted "
         f"response: {accepted[0][:200]!r}"
     )
+    timeouts = [detail for ok, detail in results if detail.startswith("TIMEOUT:")]
+    assert not timeouts, (
+        f"{len(timeouts)}/{attempts} no-cert connections timed out instead of "
+        f"being rejected — inconclusive, not a pass. First: {timeouts[0][:200]!r}"
+    )
 
 
 @requires_gunicorn
@@ -417,7 +433,7 @@ def test_gunicorn_untrusted_client_cert_is_rejected(tls_pki):
             client_key=tls_pki.untrusted_client_key,
         )
         ok, detail = _attempt_handshake(port, ctx)
-    assert not ok, f"expected the handshake to be rejected for an untrusted client cert; got: {detail}"
+    _assert_rejected(ok, detail, f"expected the handshake to be rejected for an untrusted client cert; got: {detail}")
 
 
 @requires_gunicorn
@@ -460,7 +476,7 @@ def test_gunicorn_tls_1_1_is_rejected(tls_pki):
             maximum_version=ssl.TLSVersion.TLSv1_1,
         )
         ok, detail = _attempt_handshake(port, ctx)
-    assert not ok, f"expected a TLS-1.1-capped handshake to be rejected under gunicorn; got: {detail}"
+    _assert_rejected(ok, detail, f"expected a TLS-1.1-capped handshake to be rejected under gunicorn; got: {detail}")
 
 
 @requires_gunicorn
@@ -494,7 +510,8 @@ def test_gunicorn_non_pfs_cipher_is_rejected(tls_pki):
             ciphers="AES128-SHA",
         )
         ok, detail = _attempt_handshake(port, ctx)
-    assert not ok, (
+    _assert_rejected(
+        ok, detail,
         f"expected a non-PFS-cipher-only handshake to be rejected under "
-        f"gunicorn; got: {detail}"
+        f"gunicorn; got: {detail}",
     )
