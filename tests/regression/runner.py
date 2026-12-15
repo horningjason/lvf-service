@@ -400,6 +400,9 @@ def run_tests(test_names: list[str] | None = None) -> int:
 
 
 def main() -> None:
+    for _s in (sys.stdout, sys.stderr):
+        if hasattr(_s, "reconfigure"):
+            _s.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="LVF regression test runner")
     parser.add_argument(
         "--test",
