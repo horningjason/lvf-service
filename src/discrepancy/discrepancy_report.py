@@ -98,10 +98,28 @@ async def _submit(report: DiscrepancyReport) -> None:
     # itself, so strip it back off here if present.
     responder_uri = endpoint[: -len("/Reports")] if endpoint.endswith("/Reports") else endpoint
 
+    if not report.resolution_uri:
+        log.warning(
+            "DR %s not submitted: LVF_DR_RESOLUTION_URI is not set "
+            "(resolutionUri is MANDATORY, NENA-STA-010.3.1 §3.7.1)",
+            report.discrepancy_report_id,
+        )
+        return
+
     try:
-        await dr_component.submit(report, responder_uri)
+        result = await dr_component.submit(report, responder_uri)
     except Exception as exc:
         log.warning("DR submission to %s failed: %s", responder_uri, exc)
+        return
+
+    if result.suppressed or result.status_code is None:
+        # Core already logged the suppression / transport failure.
+        return
+    if not 200 <= result.status_code <= 299:
+        log.warning(
+            "DR %s rejected by %s: HTTP %s",
+            report.discrepancy_report_id, responder_uri, result.status_code,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -127,7 +145,7 @@ async def file_lost_dr(
             report_type="LoSTDiscrepancyReport",
             problem_severity=severity.value,
             resolution_uri=os.environ.get("LVF_DR_RESOLUTION_URI", ""),
-            problem_service="urn:service:sos",
+            problem_service="LoST",
             problem_comments=comments,
             report_specific={
                 "query": query.value,
@@ -170,7 +188,7 @@ async def file_gis_dr(
             report_type="GISDiscrepancyReport",
             problem_severity=severity.value,
             resolution_uri=os.environ.get("LVF_DR_RESOLUTION_URI", ""),
-            problem_service="urn:service:sos",
+            problem_service="GIS",
             problem_comments=comments,
             report_specific=report_specific,
         )
