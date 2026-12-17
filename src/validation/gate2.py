@@ -120,6 +120,25 @@ class Gate2Result:
     layer:   Optional[Literal["SSAP", "RCL"]] = None
     record:  Optional[SSAPRecord | RCLRecord] = None
     side:    Optional[Literal["L", "R"]] = None
+    ssap_conflict: Optional["SSAPConflict"] = None
+
+
+@dataclass
+class SSAPConflict:
+    """
+    SSAP/RCL data disagreement detected on an RCL match (spec §6.1).
+
+    SSAP stopped at `element`, RCL validated that same element, and exactly
+    one temporally active SSAP point matches every other submitted evaluable
+    element plus the exact HNO. That point and the matched RCL record carry
+    different values for `element`. Diagnostic only — never changes the
+    LoST response.
+    """
+    element:     str                 # PIDF-LO name, e.g. "ca:A4"
+    ssap_record: SSAPRecord
+    ssap_value:  Optional[str]
+    rcl_record:  RCLRecord
+    rcl_value:   Optional[str]
 
 
 # ---------------------------------------------------------------------------
@@ -399,6 +418,76 @@ def _filter_rcl(
 
 
 # ---------------------------------------------------------------------------
+# SSAP/RCL conflict detection (diagnostic only)
+# ---------------------------------------------------------------------------
+
+def _find_ssap_conflict(
+    address: CivicAddress,
+    active_ssap: list[SSAPRecord],
+    ssap_state: FilterState,
+    rcl_state: FilterState,
+    rcl_record: RCLRecord,
+    side: Optional[Literal["L", "R"]],
+) -> Optional[SSAPConflict]:
+    """
+    Return an SSAPConflict when the SSAP filter stopped at an element that the
+    RCL filter then validated, and exactly one active SSAP point matches every
+    other submitted evaluable element plus the exact HNO. Otherwise None.
+    Pure: no logging, no I/O.
+    """
+    if not ssap_state.terminal or ssap_state.invalid is None:
+        return None
+    if ssap_state.invalid not in rcl_state.valid:
+        return None
+    if address.hno is None:
+        return None
+    try:
+        hno_int = int(address.hno)
+    except ValueError:
+        return None
+
+    stop_elem = next((e for e in ELEMENT_HIERARCHY if e.pidf_lo == ssap_state.invalid), None)
+    if stop_elem is None:
+        return None
+    stop_field = stop_elem.civic_address_field
+    ssap_attr = _SSAP_FIELD.get(stop_field)
+    rcl_spec = _RCL_FIELD.get(stop_field)
+    if ssap_attr is None or rcl_spec is None:
+        return None
+
+    candidates = [r for r in active_ssap if r.add_number == hno_int]
+    for elem in ELEMENT_HIERARCHY:
+        if elem.always_unchecked or elem.civic_address_field in ("hno", stop_field):
+            continue
+        submitted = getattr(address, elem.civic_address_field)
+        if submitted is None:
+            continue
+        attr = _SSAP_FIELD.get(elem.civic_address_field)
+        if attr is None:
+            continue
+        candidates = [
+            r for r in candidates
+            if _field_outcome(submitted, getattr(r, attr), elem.null_unchecked) != "mismatch"
+        ]
+    if len(candidates) != 1:
+        return None
+
+    point = candidates[0]
+    if isinstance(rcl_spec, str):
+        rcl_value = getattr(rcl_record, rcl_spec)
+    else:
+        left_attr, right_attr = rcl_spec
+        rcl_value = getattr(rcl_record, right_attr if side == "R" else left_attr)
+    return SSAPConflict(
+        element=ssap_state.invalid,
+        ssap_record=point,
+        ssap_value=getattr(point, ssap_attr),
+        rcl_record=rcl_record,
+        rcl_value=rcl_value,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
 
@@ -421,6 +510,7 @@ def run(
     active_ssap = [r for r in ssap_records if _is_temporally_active(r.effective, r.expire, now)]
     active_rcl  = [r for r in rcl_records  if _is_temporally_active(r.effective, r.expire, now)]
 
+    ssap_state: Optional[FilterState] = None
     # Step 1: SSAP
     if active_ssap:
         ssap_state, ssap_candidates = _filter_ssap(address, active_ssap)
@@ -443,12 +533,18 @@ def run(
         if len(rcl_candidates) == 1:
             record, side = rcl_candidates[0]
             rcl_state.determined_side = side
+            conflict = None
+            if ssap_state is not None:
+                conflict = _find_ssap_conflict(
+                    address, active_ssap, ssap_state, rcl_state, record, side,
+                )
             return Gate2Result(
                 state=rcl_state,
                 outcome="match",
                 layer="RCL",
                 record=record,
                 side=side,
+                ssap_conflict=conflict,
             )
         # 2+ candidates → ambiguous on all layers → notFound
 

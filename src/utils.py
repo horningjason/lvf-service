@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import functools
 import os
+import re
 import ssl
 from pathlib import Path
 from typing import Optional
@@ -120,3 +121,28 @@ def outbound_ssl_context() -> ssl.SSLContext:
     no-op rather than a behavior change.
     """
     return make_client_ssl_context(build_client_tls_settings())
+
+
+_SERVICE_NUM_FORMATTING = re.compile(r"[\s\-.()]")
+_SERVICE_NUM_DIALABLE = re.compile(r"[0-9*#]+")
+
+
+def normalize_service_number(raw: Optional[str]) -> tuple[Optional[str], str]:
+    """Return (value, status) for an STA-006.3 ServiceNum.
+
+    RFC 5222 requires <serviceNumber> to match [0-9*#]+ (STA-006.3 §5.100:
+    a dialable number or dial string). status is one of:
+      "absent"     - no value; value is None
+      "ok"         - already dialable; value unchanged (stripped)
+      "normalized" - spaces, hyphens, periods and parentheses removed
+      "unusable"   - still not dialable after that; value is None
+    """
+    if raw is None or not str(raw).strip():
+        return None, "absent"
+    text = str(raw).strip()
+    if _SERVICE_NUM_DIALABLE.fullmatch(text):
+        return text, "ok"
+    cleaned = _SERVICE_NUM_FORMATTING.sub("", text)
+    if cleaned and _SERVICE_NUM_DIALABLE.fullmatch(cleaned):
+        return cleaned, "normalized"
+    return None, "unusable"

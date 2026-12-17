@@ -33,6 +33,7 @@ from src.gis import provisioning as gis_provisioning
 from src.federation import recursion as fed_recursion
 from src.federation import coverage as fed_coverage
 from src.federation import sync as fed_sync
+from src.utils import normalize_service_number
 
 log = logging.getLogger(__name__)
 
@@ -143,6 +144,49 @@ def prewarm() -> None:
         log.info("Pre-warm skipped (no GeoPackage file present — routing-only mode)")
 
 
+def _report_service_num_issues() -> None:
+    """Leader only: file a GIS DR (IncorrectDataType) for each loaded
+    service boundary whose ServiceNum is not a dialable string
+    (RFC 5222 <serviceNumber> [0-9*#]+; STA-006.3 §5.100). Normalized
+    values are Minor (served normalized); unusable values are Moderate
+    (omitted from <serviceNumber>). Never raises."""
+    if not fed_coverage._is_leader:
+        return
+    event_loop = runtime_state._event_loop
+    if event_loop is None or not event_loop.is_running():
+        return
+    layer_ids = " ".join(
+        name.strip()
+        for name in os.environ.get("LVF_BOUNDARY_LAYERS", "PsapPolygon").split(",")
+        if name.strip()
+    )
+    for b in list(gis_provisioning._boundaries):
+        value, status = normalize_service_number(b.service_num)
+        if status not in ("normalized", "unusable"):
+            continue
+        if status == "normalized":
+            severity = ProblemSeverity.Minor
+            outcome = f"served as {value!r}"
+        else:
+            severity = ProblemSeverity.Moderate
+            outcome = "omitted from <serviceNumber>"
+        detail = (
+            f"ServiceNum {b.service_num!r} on service boundary NGUID {b.nguid} "
+            f"(ServiceURN {b.service_urn}) is not a dialable string [0-9*#]+ "
+            f"(STA-006.3 §5.100); {outcome}"
+        )
+        log.warning("GIS data: %s", detail)
+        asyncio.run_coroutine_threadsafe(
+            file_gis_dr(
+                problem=GISProblem.IncorrectDataType,
+                severity=severity,
+                layer_ids=layer_ids,
+                detail=detail,
+            ),
+            event_loop,
+        )
+
+
 def _on_gpkg_reload_success() -> None:
     """on_success callback passed to gis_provisioning.watch() — restores
     Normal state, records the reload metric, and runs the AMS/repush
@@ -156,6 +200,7 @@ def _on_gpkg_reload_success() -> None:
     if runtime_state._root_ams:
         fed_coverage._load_ams_provisioning()
     fed_sync._maybe_schedule_repush()
+    _report_service_num_issues()
 
 
 def _on_gpkg_reload_failure(exc: Exception) -> None:
@@ -242,6 +287,7 @@ async def lifespan_startup() -> None:
         _routing_only = False
         runtime_state.element_notifier.set_state(ElementState.NORMAL, "GIS data loaded")
         runtime_state.service_notifier.set_state(ServiceState.NORMAL, "GIS data loaded")
+        _report_service_num_issues()
         poll_interval = int(os.environ.get("LVF_GPKG_POLL_INTERVAL_SECONDS", "60"))
         if poll_interval > 0:
             threading.Thread(

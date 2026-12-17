@@ -17,6 +17,21 @@ from src.lost.wire import lost_xml
 from src import runtime_state
 from src.gis import records as gis_records
 from src.validation.models import ELEMENT_HIERARCHY
+from src.utils import normalize_service_number
+
+
+def _xs_datetime(value):
+    """Return value as an xs:dateTime string, or None if absent/unparseable."""
+    if value is None or not str(value).strip():
+        return None
+    try:
+        dt = datetime.datetime.fromisoformat(str(value).strip())
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt.isoformat()
+
 
 _RESPONSE_NSMAP: dict = {
     None:   lost_xml._NS_LOST,
@@ -29,8 +44,14 @@ _RESPONSE_NSMAP: dict = {
 
 def _mapping_element(parent: etree._Element, mapping, force_no_cache: bool = False) -> None:
     m = etree.SubElement(parent, f"{{{lost_xml._NS_LOST}}}mapping")
-    m.set("expires",     "NO-CACHE" if force_no_cache else (mapping.expires or "NO-EXPIRATION"))
-    m.set("lastUpdated", mapping.last_updated or
+    if force_no_cache:
+        expires = "NO-CACHE"
+    elif mapping.expires in ("NO-CACHE", "NO-EXPIRATION"):
+        expires = mapping.expires
+    else:
+        expires = _xs_datetime(mapping.expires) or "NO-EXPIRATION"
+    m.set("expires", expires)
+    m.set("lastUpdated", _xs_datetime(mapping.last_updated) or
           runtime_state.now().strftime("%Y-%m-%dT%H:%M:%SZ"))
     m.set("source",   mapping.source or runtime_state._server_uri)
     m.set("sourceId", mapping.source_id or "unknown")
@@ -48,9 +69,10 @@ def _mapping_element(parent: etree._Element, mapping, force_no_cache: bool = Fal
         uri_el = etree.SubElement(m, f"{{{lost_xml._NS_LOST}}}uri")
         uri_el.text = mapping.service_uri
 
-    if mapping.service_num:
+    service_num, _status = normalize_service_number(mapping.service_num)
+    if service_num is not None:
         sn = etree.SubElement(m, f"{{{lost_xml._NS_LOST}}}serviceNumber")
-        sn.text = mapping.service_num
+        sn.text = service_num
 
 
 def _serialize_find_service_response(

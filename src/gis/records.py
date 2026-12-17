@@ -151,6 +151,7 @@ def row_to_ssap(row: pd.Series) -> SSAPRecord:
         expire=get(row, "Expire"),
         date_update=get(row, "DateUpdate"),
         geometry=geom_or_none(row),
+        nguid=get(row, "NGUID"),
     )
 
 

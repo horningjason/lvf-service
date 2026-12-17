@@ -238,6 +238,7 @@ class SSAPRecord(BaseModel):
     date_update: Optional[str] = None   # STA-006.3 DateUpdate (required field); orders planned-change ChangeSets (spec §3.12.4)
 
     geometry: Optional[Point] = None
+    nguid:    Optional[str] = None   # STA-006.3 NGUID (diagnostic use)
 
 
 class RCLRecord(BaseModel):

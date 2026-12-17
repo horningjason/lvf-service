@@ -37,7 +37,9 @@ from lxml import etree
 
 from src.logging.logger import emit_log_event, make_query_event, make_response_event
 from src.logging.log_events import generate_query_id
-from src.discrepancy.discrepancy_report import file_lost_dr, LoSTProblem, LoSTQuery
+from src.discrepancy.discrepancy_report import (
+    file_gis_dr, file_lost_dr, GISProblem, LoSTProblem, LoSTQuery, ProblemSeverity,
+)
 from src.gis import provisioning as gis_provisioning
 from src.gis import records as gis_records
 from src.federation import recursion as fed_recursion
@@ -928,6 +930,22 @@ async def handle_find_service_async(xml_bytes: bytes, client_addr: Optional[str]
             request_xml=xml_bytes.decode("utf-8", errors="replace"),
             response_xml=response_bytes.decode("utf-8", errors="replace"),
             problem=LoSTProblem.BelievedValid,
+        ))
+    if g2.ssap_conflict is not None:
+        c = g2.ssap_conflict
+        a = req.civic_address
+        street = " ".join(v for v in (a.hno, a.prd, a.rd, a.sts, a.pod) if v)
+        area = ", ".join(v for v in (a.a3, a.a2, a.a1, a.country) if v)
+        asyncio.create_task(file_gis_dr(
+            problem=GISProblem.OtherGIS,
+            severity=ProblemSeverity.Minor,
+            layer_ids="SiteStructureAddressPoint RoadCenterLine",
+            location=f"{street}, {area}" if area else street,
+            detail=(
+                f"{c.element}: SiteStructureAddressPoint NGUID {c.ssap_record.nguid} "
+                f"has {c.ssap_value!r}; RoadCenterLine NGUID {c.rcl_record.nguid} "
+                f"has {c.rcl_value!r}. LoST answered from RoadCenterLine (LVF spec §6.1)."
+            ),
         ))
     return _respond(response_bytes)
 
