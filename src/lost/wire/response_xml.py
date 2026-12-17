@@ -30,7 +30,8 @@ def _xs_datetime(value):
         return None
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=datetime.timezone.utc)
-    return dt.isoformat()
+    dt = dt.astimezone(datetime.timezone.utc).replace(microsecond=0)
+    return dt.isoformat().replace("+00:00", "Z")
 
 
 _RESPONSE_NSMAP: dict = {
@@ -52,7 +53,7 @@ def _mapping_element(parent: etree._Element, mapping, force_no_cache: bool = Fal
         expires = _xs_datetime(mapping.expires) or "NO-EXPIRATION"
     m.set("expires", expires)
     m.set("lastUpdated", _xs_datetime(mapping.last_updated) or
-          runtime_state.now().strftime("%Y-%m-%dT%H:%M:%SZ"))
+          _xs_datetime(runtime_state.now().isoformat()))
     m.set("source",   mapping.source or runtime_state._server_uri)
     m.set("sourceId", mapping.source_id or "unknown")
 
