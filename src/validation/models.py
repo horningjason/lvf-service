@@ -389,7 +389,7 @@ class CivicCoverageEntry:
     country:  str
     a1:       str
     a2:       str
-    a3:       Optional[str] = None   # None = wildcard (matches any A3)
+    a3:       Optional[str] = None   # None = no incorporated municipality (matches only an absent or empty submitted A3), not a wildcard
     a4:       Optional[str] = None   # None = wildcard (matches any A4)
     a5:       Optional[str] = None   # None = wildcard (matches any A5)
     boundary: Optional[ServiceBoundary] = None

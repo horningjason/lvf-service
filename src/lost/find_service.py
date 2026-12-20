@@ -427,7 +427,11 @@ def _check_ooc_admin(address: CivicAddress, g2):
     if g2.outcome != "invalid" or g2.state.invalid not in _ADMIN_PIDF_LO:
         return None
     invalid_field = g2.state.invalid
-    a3 = address.a3 if invalid_field not in ("ca:A3", "ca:A4", "ca:A5") else None
+    # A3 is always the submitted value, even when ca:A3 is the invalid
+    # element: the check asks whether the submitted administrative area
+    # belongs to this LVF, and a stored None A3 is not a wildcard (it means
+    # no incorporated municipality), so dropping A3 would test a different area.
+    a3 = address.a3
     a4 = address.a4 if invalid_field not in ("ca:A4", "ca:A5") else None
     a5 = address.a5 if invalid_field != "ca:A5" else None
     coverage = gis_provisioning.lookup_civic_coverage(

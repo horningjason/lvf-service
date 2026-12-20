@@ -92,7 +92,15 @@ def _build_civic_coverage_mapping_xml() -> Optional[str]:
         _e.text = entry.a1
         _e = etree.SubElement(ca, f"{{{lost_xml._NS_CA}}}A2")
         _e.text = entry.a2
-        for field, val in (("A3", entry.a3), ("A4", entry.a4), ("A5", entry.a5)):
+        # A3 None = no incorporated municipality (STA-004.2 §3.1.5.8), not a
+        # wildcard: send it as an empty <A3/> so the parent can tell it apart
+        # from an omitted (wildcard) A3.
+        if entry.a3 is None:
+            etree.SubElement(ca, f"{{{lost_xml._NS_CA}}}A3")
+        elif entry.a3 != "*":
+            _e = etree.SubElement(ca, f"{{{lost_xml._NS_CA}}}A3")
+            _e.text = entry.a3
+        for field, val in (("A4", entry.a4), ("A5", entry.a5)):
             if val is not None and val != "*":
                 _e = etree.SubElement(ca, f"{{{lost_xml._NS_CA}}}{field}")
                 _e.text = val
@@ -172,7 +180,16 @@ def _parse_sync_mapping(mapping_el: etree._Element, child_uri_hint: str = "") ->
                     ("a3", "A3"),           ("a4", "A4"), ("a5", "A5"),
                 ]:
                     el = ca_el.find(f"{{{lost_xml._NS_CA}}}{tag}")
-                    t[field] = el.text.strip() if (el is not None and el.text) else ("*" if field in ("a3", "a4", "a5") else None)
+                    if field == "a3":
+                        # Missing -> "*" (wildcard); present but empty or
+                        # whitespace-only -> "" (no incorporated
+                        # municipality); otherwise the stripped text.
+                        if el is None:
+                            t[field] = "*"
+                        else:
+                            t[field] = (el.text or "").strip()
+                        continue
+                    t[field] = el.text.strip() if (el is not None and el.text) else ("*" if field in ("a4", "a5") else None)
                 civic_addresses.append(t)
 
         elif profile == "geodetic-2d":

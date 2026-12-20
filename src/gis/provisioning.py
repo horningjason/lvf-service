@@ -236,10 +236,33 @@ def _derive_civic_coverage(now: datetime.datetime) -> None:
     active_rcl = [r for r in _rcl if _is_temporally_active(r.effective, r.expire, now)]
     active_boundaries = [b for b in _boundaries if _is_temporally_active(b.effective, b.expires, now)]
 
-    dedup: dict = {}
+    # coverage tuple (country, a1, a2, a3, a4, a5, service URN)
+    #   -> boundary NGUID -> [supporting-side count, boundary]
+    # Entries are grouped by tuple and assigned to a boundary by NGUID; display
+    # name plays no part in grouping (distinct polygons may share one).
+    support: dict = {}
+
+    def _count(tup: tuple, boundary) -> None:
+        per_boundary = support.setdefault(tup, {})
+        slot = per_boundary.get(boundary.nguid)
+        if slot is None:
+            per_boundary[boundary.nguid] = [1, boundary]
+        else:
+            slot[0] += 1
 
     for record in active_rcl:
         for side in ("L", "R"):
+            # STA-006.3 §5.76/5.77: Parity "Z" means "Address Range 0-0" —
+            # the side carries no addresses, so it contributes no coverage.
+            # A 0-0 range is treated the same regardless of Parity. Valid_L/
+            # Valid_R is deliberately not consulted: Valid = N sides still
+            # contribute.
+            if side == "L":
+                parity, from_addr, to_addr = record.parity_l, record.fromaddr_l, record.toaddr_l
+            else:
+                parity, from_addr, to_addr = record.parity_r, record.fromaddr_r, record.toaddr_r
+            if parity == "Z" or (from_addr == 0 and to_addr == 0):
+                continue
             geom = record.geometry
             if geom is None:
                 continue
@@ -264,13 +287,27 @@ def _derive_civic_coverage(now: datetime.datetime) -> None:
             a4 = (getattr(record, f"a4{suffix}") or "").strip() or None
             a5 = (getattr(record, f"a5{suffix}") or "").strip() or None
 
-            key = (country, a1, a2, a3, a4, a5, containing.display_name, containing.service_urn)
-            if key not in dedup:
-                dedup[key] = CivicCoverageEntry(
-                    country=country, a1=a1, a2=a2, a3=a3, a4=a4, a5=a5, boundary=containing,
-                )
+            _count((country, a1, a2, a3, a4, a5, containing.service_urn), containing)
 
-    _civic_coverage = list(dedup.values())
+            # A side with a blank A3 inside this boundary also supports the
+            # county-wide tuple (a3 = "*", matching any submitted A3),
+            # alongside the exact tuple above.
+            if a3 is None:
+                _count((country, a1, a2, "*", None, None, containing.service_urn), containing)
+
+    # One entry per tuple, for the boundary with the most supporting sides;
+    # ties go to the lowest boundary NGUID (string comparison).
+    entries: list[CivicCoverageEntry] = []
+    for (country, a1, a2, a3, a4, a5, _urn), per_boundary in support.items():
+        _, (_, winner) = min(
+            per_boundary.items(),
+            key=lambda item: (-item[1][0], item[0] or ""),
+        )
+        entries.append(CivicCoverageEntry(
+            country=country, a1=a1, a2=a2, a3=a3, a4=a4, a5=a5, boundary=winner,
+        ))
+
+    _civic_coverage = entries
     log.info("Derived civic coverage region: %d entries", len(_civic_coverage))
 
 
@@ -297,14 +334,20 @@ def lookup_civic_coverage(
     for entry in _civic_coverage:
         if norm(entry.country) != c or norm(entry.a1) != s or norm(entry.a2) != co:
             continue
-        if entry.a3 is not None and norm(entry.a3) != a3n:
+        # A3 has three cases: a stored "*" is a county-wide entry and matches
+        # any submitted A3 (including absent or empty) without adding to
+        # specificity; a stored None means "no incorporated municipality"
+        # (STA-004.2 §3.1.5.8) and matches only an absent or empty submitted
+        # A3; any other stored value matches only an equal one.
+        a3_wildcard = entry.a3 == "*"
+        if not a3_wildcard and norm(entry.a3) != a3n:
             continue
         if entry.a4 is not None and norm(entry.a4) != a4n:
             continue
         if entry.a5 is not None and norm(entry.a5) != a5n:
             continue
         specificity = (
-            (1 if entry.a3 is not None else 0) +
+            (0 if a3_wildcard else 1) +  # a matched None or exact A3 counts; "*" does not
             (1 if entry.a4 is not None else 0) +
             (1 if entry.a5 is not None else 0)
         )

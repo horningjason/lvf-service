@@ -343,7 +343,9 @@ async def civic_coverage():
             "country": e.country,
             "a1":      e.a1,
             "a2":      e.a2,
-            "a3":      e.a3 if e.a3 is not None else "*",
+            # A3: None (no incorporated municipality) -> ""; "*" (county-wide
+            # entry) and any other value are written unchanged.
+            "a3":      e.a3 if e.a3 is not None else "",
             "a4":      e.a4 if e.a4 is not None else "*",
             "a5":      e.a5 if e.a5 is not None else "*",
             "boundary_display_name": e.boundary.display_name if e.boundary is not None else None,

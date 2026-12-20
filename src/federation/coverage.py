@@ -510,21 +510,33 @@ def _lookup_child_coverage(
             tc  = norm(t.get("country"))
             ts  = norm(t.get("a1"))
             tco = norm(t.get("a2"))
-            ta3 = norm(t.get("a3"))
+            raw_a3 = t.get("a3")
             ta4 = norm(t.get("a4"))
             ta5 = norm(t.get("a5"))
 
             if tc != c or ts != s or tco != co:
                 continue
-            if ta3 is not None and ta3 != "*" and ta3 != a3n:
-                continue
+            # A3 has three cases (see _parse_sync_mapping): None or "*" is a
+            # wildcard; "" means no incorporated municipality (STA-004.2
+            # §3.1.5.8) and matches only an absent or empty submitted A3;
+            # any other value must equal the submitted A3 (case-insensitive).
+            if raw_a3 is None or raw_a3 == "*":
+                a3_specific = False
+            elif raw_a3.strip() == "":
+                if a3n is not None:
+                    continue
+                a3_specific = True
+            else:
+                if norm(raw_a3) != a3n:
+                    continue
+                a3_specific = True
             if ta4 is not None and ta4 != "*" and ta4 != a4n:
                 continue
             if ta5 is not None and ta5 != "*" and ta5 != a5n:
                 continue
 
             spec = (
-                (1 if (ta3 is not None and ta3 != "*") else 0) +
+                (1 if a3_specific else 0) +
                 (1 if (ta4 is not None and ta4 != "*") else 0) +
                 (1 if (ta5 is not None and ta5 != "*") else 0)
             )

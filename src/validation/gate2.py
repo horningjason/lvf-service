@@ -290,6 +290,20 @@ def _filter_ssap(
 # RCL progressive filter
 # ---------------------------------------------------------------------------
 
+def _rcl_side_excluded(record: RCLRecord, side: str) -> bool:
+    """
+    True if this side of the RCL record is excluded from candidate matching
+    entirely (spec §6.6.2): Parity "Z" ("Address Range 0-0", STA-006.3
+    §5.76/5.77), or FromAddr and ToAddr both 0. Such a side takes part in no
+    comparison and is treated as "mismatch" for every element.
+    """
+    if side == "L":
+        parity, from_addr, to_addr = record.parity_l, record.fromaddr_l, record.toaddr_l
+    else:
+        parity, from_addr, to_addr = record.parity_r, record.fromaddr_r, record.toaddr_r
+    return parity == "Z" or (from_addr == 0 and to_addr == 0)
+
+
 def _filter_rcl(
     address: CivicAddress,
     records: list[RCLRecord],
@@ -308,6 +322,12 @@ def _filter_rcl(
     HNO goes to <unchecked> on a successful RCL match, never to <valid>
     (INF-027 §2.5.8). If HNO causes candidate_set = 0, stop-on-first-invalid
     applies and HNO is placed in <invalid>.
+
+    A side with Parity "Z" or a 0-0 address range (_rcl_side_excluded) is
+    excluded from candidate matching entirely (spec §6.6.2): it is "mismatch"
+    for every element, so a record is retained only on the strength of a
+    non-zero-range side. A record with both sides excluded mismatches on the
+    first evaluated element, shared fields included.
     """
     state = FilterState()
     _seed_unchecked(state, address, is_rcl=True)
@@ -337,14 +357,14 @@ def _filter_rcl(
                 pre_hno = list(candidates)
                 new: list[_RCLCandidate] = []
                 for record, _ in candidates:
-                    if (record.parity_l != "Z"
+                    if (not _rcl_side_excluded(record, "L")
                             and record.fromaddr_l is not None
                             and record.toaddr_l is not None
                             and record.fromaddr_l <= hno_int <= record.toaddr_l
                             and _parity_ok(hno_int, record.parity_l)
                             and record.valid_l != "N"):
                         new.append((record, "L"))
-                    if (record.parity_r != "Z"
+                    if (not _rcl_side_excluded(record, "R")
                             and record.fromaddr_r is not None
                             and record.toaddr_r is not None
                             and record.fromaddr_r <= hno_int <= record.toaddr_r
@@ -373,27 +393,37 @@ def _filter_rcl(
             next_candidates: list[_RCLCandidate] = []
 
             if isinstance(field_spec, str):
-                # Shared field (street name elements) — same value both sides
+                # Shared field (street name elements) — same value both sides.
+                # A record whose sides are both excluded has no side to
+                # compare on, so it is a mismatch.
                 for r, s in candidates:
+                    if _rcl_side_excluded(r, "L") and _rcl_side_excluded(r, "R"):
+                        continue
                     outcome = _field_outcome(submitted, getattr(r, field_spec), elem.null_unchecked)
                     if outcome != "mismatch":
                         next_candidates.append((r, s))
                         if outcome == "match":
                             any_match = True
             elif not side_determined:
-                # Pre-HNO side-specific: retain if neither side disqualifies
+                # Pre-HNO side-specific: retain if either side survives. An
+                # excluded side takes part in no comparison — it is "mismatch".
                 left_attr, right_attr = field_spec
                 for r, s in candidates:
-                    l_out = _field_outcome(submitted, getattr(r, left_attr), elem.null_unchecked)
-                    r_out = _field_outcome(submitted, getattr(r, right_attr), elem.null_unchecked)
+                    l_out = ("mismatch" if _rcl_side_excluded(r, "L")
+                             else _field_outcome(submitted, getattr(r, left_attr), elem.null_unchecked))
+                    r_out = ("mismatch" if _rcl_side_excluded(r, "R")
+                             else _field_outcome(submitted, getattr(r, right_attr), elem.null_unchecked))
                     if l_out != "mismatch" or r_out != "mismatch":
                         next_candidates.append((r, s))
                         if l_out == "match" or r_out == "match":
                             any_match = True
             else:
-                # Post-HNO: use the per-record determined side
+                # Post-HNO: use the per-record determined side. The HNO step
+                # never determines an excluded side; the guard is defensive.
                 left_attr, right_attr = field_spec
                 for r, s in candidates:
+                    if _rcl_side_excluded(r, s):
+                        continue
                     gis_val = getattr(r, left_attr if s == "L" else right_attr)
                     outcome = _field_outcome(submitted, gis_val, elem.null_unchecked)
                     if outcome != "mismatch":
