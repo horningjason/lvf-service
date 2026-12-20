@@ -248,7 +248,13 @@ def test_outbound_rejects_peer_not_signed_by_our_ca(outbound_env, tls_pki):
 
 
 # ---------------------------------------------------------------------------
-# 3. Regression: _forward() had NO verify= at all.
+# 3. Regression: listServicesByLocation forwarding had NO verify= at all.
+#
+# The forwarding call site was list_services_by_location._forward(). It now
+# goes through recursion._do_recurse_to_uri_async() (shared <path>/<via> and
+# loop handling, spec §3.7.4), so these tests drive that function — the
+# property guarded is unchanged: the forwarding path trusts our CA and
+# presents our identity.
 # ---------------------------------------------------------------------------
 
 def test_forward_reaches_peer_signed_by_our_self_signed_ca(outbound_env, tls_pki):
@@ -267,12 +273,12 @@ def test_forward_reaches_peer_signed_by_our_self_signed_ca(outbound_env, tls_pki
     unnoticed because LVF_TLS_MODE defaults to disabled and the regression
     suite drives handle_find_service() directly with no HTTP.
     """
-    from src.lost.list_services_by_location import _forward
+    from src.federation.recursion import _do_recurse_to_uri_async
 
     outbound_env(identity=True, ca=True, mode="tls")
     url, shutdown = _start_peer(tls_pki, require_client_cert=False)
     try:
-        result = asyncio.run(_forward(b"<x/>", url, "lvf.test"))
+        result = asyncio.run(_do_recurse_to_uri_async(b"<x/>", url))
         assert result == _PEER_RESPONSE
         assert b"serverError" not in result
     finally:
@@ -286,12 +292,12 @@ def test_forward_presents_identity_to_cert_required_peer(outbound_env, tls_pki):
     CERT_REQUIRED at the handshake (test_mtls_handshake.py). Verifying only CA
     trust here would leave that half of the fix unproven.
     """
-    from src.lost.list_services_by_location import _forward
+    from src.federation.recursion import _do_recurse_to_uri_async
 
     outbound_env(identity=True, ca=True, mode="mtls")
     url, shutdown = _start_peer(tls_pki, require_client_cert=True)
     try:
-        result = asyncio.run(_forward(b"<x/>", url, "lvf.test"))
+        result = asyncio.run(_do_recurse_to_uri_async(b"<x/>", url))
         assert result == _PEER_RESPONSE
     finally:
         shutdown()

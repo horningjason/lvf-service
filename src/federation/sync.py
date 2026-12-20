@@ -200,18 +200,22 @@ def _parse_sync_mapping(mapping_el: etree._Element, child_uri_hint: str = "") ->
             except Exception:
                 geodetic_geom_wkt = None
 
-    uri_el = mapping_el.find(f"{{{lost_xml._NS_LOST}}}uri")
-    if uri_el is not None and uri_el.text and uri_el.text.strip():
-        lost_server = uri_el.text.strip()
-    elif child_uri_hint:
+    # lost_server is the NEXT-HOP LoST server's application unique string
+    # (DNS name), never a URL (§3.7.4; RFC 5222 §4, §13.3). It is used as the
+    # <redirect target> and, after U-NAPTR resolution, as the recursion URL.
+    #   - Pull: the configured child we pulled from (child_uri_hint), when it
+    #     is a bare DNS name. Entries that child forwards from its own children
+    #     still route through it — the next hop, not the origin.
+    #   - Push, or a pull configured by URL: the mapping's source. A node
+    #     pushes only its own mappings, so source is the next hop.
+    # The mapping's <uri> is ignored: in a coverage-region mapping it is empty
+    # (RFC 6739), and in any mapping it is a SERVICE URI (RFC 5222 §5.8), not
+    # a LoST server. Keying the destination to `source` also binds it to the
+    # (source, sourceId) pair the allowlist checked (§3.7.2).
+    if child_uri_hint and fed_coverage._is_server_name(child_uri_hint):
         lost_server = child_uri_hint
     else:
-        if source and "://" not in source:
-            lost_server = f"http://{source}/lost"
-        elif source:
-            lost_server = source.rstrip("/") + "/lost"
-        else:
-            lost_server = ""
+        lost_server = source.strip()
 
     return {
         "source":            source,
@@ -726,8 +730,10 @@ async def _pull_from_child(child_entry: str) -> bool:
         log.warning("LoST-Sync: skipping pull from %s — GIS reload in progress", child_sync_url)
         return False
 
-    base = child_sync_url.rstrip("/")
-    child_lost_url = (base[: -len("/sync")] if base.endswith("/sync") else base) + "/lost"
+    # The next hop for entries received from this child: its server name when
+    # LVF_SYNC_CHILDREN names it; when configured by URL there is no name, and
+    # _parse_sync_mapping falls back to each mapping's source (§3.7.4).
+    child_server_name = child_entry.strip() if "://" not in child_entry else ""
 
     get_body = etree.tostring(
         etree.Element(f"{{{lost_xml._NS_SYNC}}}getMappingsRequest"),
@@ -780,7 +786,7 @@ async def _pull_from_child(child_entry: str) -> bool:
             return False
 
         parsed_list = [
-            _parse_sync_mapping(mapping_el, child_uri_hint=child_lost_url)
+            _parse_sync_mapping(mapping_el, child_uri_hint=child_server_name)
             for mapping_el in resp_root.findall(f"{{{lost_xml._NS_LOST}}}mapping")
         ]
 

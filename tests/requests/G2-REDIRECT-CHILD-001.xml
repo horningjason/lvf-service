@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+Federation (spec 3.7.3/3.7.4, decisions D1+D2) - same node state as G2-RECURSE-CHILD-001,
+recursive="false".
+
+Expected: <redirect target="child-b.lvf.example.com"> - the child's server name
+(RFC 5222 4, 13.3 application unique string), never a URL. No peer is contacted.
+-->
+<findService xmlns="urn:ietf:params:xml:ns:lost1" validateLocation="true" recursive="false">
+  <location id="L1" profile="civic">
+    <civicAddress xmlns="urn:ietf:params:xml:ns:pidf:geopriv10:civicAddr">
+      <country>US</country>
+      <A1>ND</A1>
+      <A2>Cass County</A2>
+      <A3>Fargo</A3>
+      <RD>Main</RD>
+      <STS>Avenue</STS>
+      <HNO>100</HNO>
+    </civicAddress>
+  </location>
+  <service>urn:service:sos</service>
+</findService>

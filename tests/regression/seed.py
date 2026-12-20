@@ -26,8 +26,15 @@ GOLDEN_DIR = Path(__file__).parent / "golden"
 _NS_LOST = "urn:ietf:params:xml:ns:lost1"
 
 
-def _dispatch(xml_bytes: bytes) -> bytes:
-    """Route to the correct handler based on the root element."""
+def _dispatch(xml_bytes: bytes, name: str | None = None) -> bytes:
+    """Route to the correct handler based on the root element, with the test's
+    federation fixture applied when it has one (tests/regression/_federation.py)."""
+    from tests.regression import _federation
+    with _federation.applied(name):
+        return _dispatch_inner(xml_bytes)
+
+
+def _dispatch_inner(xml_bytes: bytes) -> bytes:
     try:
         root = etree.fromstring(xml_bytes)
     except etree.XMLSyntaxError:
@@ -65,7 +72,7 @@ def seed(names: list[str] | None, force: bool) -> int:
             print(f"SKIP  {name}  (already seeded — use --force to overwrite)")
             skipped += 1
             continue
-        response_bytes = _dispatch(xml_path.read_bytes())
+        response_bytes = _dispatch(xml_path.read_bytes(), name)
         golden_path.write_bytes(response_bytes)
         action = "OVERWROTE" if golden_path.exists() and force else "WROTE"
         print(f"{action}  {name}  ->  {golden_path.name}")

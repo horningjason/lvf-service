@@ -1,0 +1,57 @@
+{
+  "description": "recursion returns a redirect back to this node -> <loop>",
+  "child_coverage": [
+    {
+      "source": "$SERVER_URI$",
+      "source_id": "{00000000-0000-0000-0000-0000000a0001}",
+      "last_updated": "2026-01-01T00:00:00Z",
+      "expires": "NO-EXPIRATION",
+      "service": "urn:service:sos",
+      "profile": "civic",
+      "lost_server": "$SERVER_URI$",
+      "civic_addresses": [
+        {
+          "country": "US",
+          "a1": "ND",
+          "a2": "Cass County",
+          "a3": "*",
+          "a4": "*",
+          "a5": "*"
+        },
+        {
+          "country": "US",
+          "a1": "ND",
+          "a2": "Burleigh County",
+          "a3": "*",
+          "a4": "*",
+          "a5": "*"
+        }
+      ]
+    },
+    {
+      "source": "child-b.lvf.example.com",
+      "source_id": "{00000000-0000-0000-0000-0000000b0001}",
+      "last_updated": "2026-01-01T00:00:00Z",
+      "expires": "NO-EXPIRATION",
+      "service": "urn:service:sos",
+      "profile": "civic",
+      "lost_server": "child-b.lvf.example.com",
+      "civic_addresses": [
+        {
+          "country": "US",
+          "a1": "ND",
+          "a2": "Cass County",
+          "a3": "Fargo",
+          "a4": "*",
+          "a5": "*"
+        }
+      ]
+    }
+  ],
+  "peers": {
+    "child-b.lvf.example.com": {
+      "url": "https://child-b.lvf.example.com:8443",
+      "reply": "<redirect xmlns=\"urn:ietf:params:xml:ns:lost1\" target=\"$SERVER_URI$\" source=\"child-b.lvf.example.com\" message=\"Location is outside this LVF's coverage area\" xml:lang=\"en\"/>"
+    }
+  }
+}

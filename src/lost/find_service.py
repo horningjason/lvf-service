@@ -441,10 +441,76 @@ def _check_ooc_admin(address: CivicAddress, g2):
     if coverage is not None:
         return None
     if runtime_state._parent_uri:
-        return RedirectResponse(target=runtime_state._parent_uri, source=runtime_state._server_uri)
+        return _parent_redirect()
     return NotFoundResponse(
         message="Location is outside this LVF's coverage area and no parent LVF is configured"
     )
+
+
+def _parent_redirect() -> RedirectResponse:
+    """<redirect> to LVF_PARENT_URI, named by application unique string
+    (§3.7.4) — a development URL value is reduced to its host."""
+    return RedirectResponse(
+        target=fed_recursion.app_unique_string(runtime_state._parent_uri),
+        source=runtime_state._server_uri,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Child coverage routing (§3.7.3)
+# ---------------------------------------------------------------------------
+
+_CHILD_REDIRECT_MESSAGE = "Location is served by a child LVF of this server"
+
+
+def _child_route(address: CivicAddress) -> Optional[str]:
+    a = address
+    return _child_route_fields(a.country, a.a1, a.a2, a.a3, a.a4, a.a5)
+
+
+def _child_route_fields(
+    country: Optional[str], a1: Optional[str], a2: Optional[str],
+    a3: Optional[str] = None, a4: Optional[str] = None, a5: Optional[str] = None,
+) -> Optional[str]:
+    """Decide whether a query is routed to a child (§3.7.3). Returns the
+    child's server name (application unique string), or None to evaluate the
+    query here.
+
+    Applies on every node except a Forest Guide (which has its own branch),
+    whether or not GIS data is loaded:
+      - this node's own provisioning entries (root AMS, §3.9) are skipped;
+      - the best child match is routed to unless this node's own civic
+        coverage region matches at strictly greater specificity — at equal
+        specificity the child wins (a delegation is explicit and allowlisted;
+        the node's own region is derived and can spill across borders).
+    """
+    if not fed_coverage._child_coverage:
+        return None
+    match = fed_coverage._lookup_child_coverage_scored(
+        country, a1, a2, a3, a4, a5, exclude_own=True,
+    )
+    if match is None:
+        return None
+    entry, child_spec = match
+    own_spec = gis_provisioning.civic_coverage_specificity(country, a1, a2, a3, a4, a5)
+    if own_spec > child_spec:
+        log.debug(
+            "Child coverage: own coverage (specificity %d) outranks child %s (specificity %d) — evaluating locally",
+            own_spec, entry.get("source", ""), child_spec,
+        )
+        return None
+    server = fed_coverage.entry_server_name(entry)
+    if not server:
+        log.warning(
+            "LoST-Sync: child coverage match found but it names no server "
+            "(source=%s) — evaluating locally",
+            entry.get("source", ""),
+        )
+        return None
+    log.debug(
+        "Child coverage: routing to %s (child specificity %d, own %d)", server, child_spec, own_spec,
+    )
+    return server
 
 
 # ---------------------------------------------------------------------------
@@ -507,7 +573,7 @@ def handle_find_service(xml_bytes: bytes) -> bytes:
         ))
         return result
 
-    def _recurse_to_uri_outgoing(request_body: bytes, uri: str) -> bytes:
+    def _recurse_to_server_outgoing(request_body: bytes, server: str) -> bytes:
         out_qid = generate_query_id()
         emit_log_event(make_query_event(
             timestamp=runtime_state.now(),
@@ -517,7 +583,7 @@ def handle_find_service(xml_bytes: bytes) -> bytes:
             call_id=call_id,
             incident_id=incident_tracking_id,
         ))
-        result = fed_recursion._do_recurse_to_uri_sync(request_body, uri)
+        result = fed_recursion._do_recurse_to_server_sync(request_body, server)
         emit_log_event(make_response_event(
             timestamp=runtime_state.now(),
             response_id=out_qid,
@@ -593,14 +659,14 @@ def handle_find_service(xml_bytes: bytes) -> bytes:
             req.civic_address.a3, req.civic_address.a4, req.civic_address.a5,
         )
         if child_match:
-            child_uri = child_match.get("lost_server", "")
-            if child_uri:
+            tree_root = fed_coverage.entry_server_name(child_match)
+            if tree_root:
                 return _respond(_to_xml_response(
-                    RedirectResponse(target=child_uri, source=runtime_state._server_uri), status=200,
+                    RedirectResponse(target=tree_root, source=runtime_state._server_uri), status=200,
                     upstream_vias=_upstream_vias,
                 ).body)
             log.warning(
-                "Forest Guide: child coverage match found but lost_server is empty "
+                "Forest Guide: child coverage match found but it names no server "
                 "(source=%s) — returning notFound",
                 child_match.get("source", ""),
             )
@@ -610,32 +676,25 @@ def handle_find_service(xml_bytes: bytes) -> bytes:
             upstream_vias=_upstream_vias,
         ).body)
 
-    if fed_coverage._child_coverage and lifecycle._routing_only:
-        child_match = fed_coverage._lookup_child_coverage(
-            req.civic_address.country, req.civic_address.a1, req.civic_address.a2,
-            req.civic_address.a3, req.civic_address.a4, req.civic_address.a5,
-        )
-        if child_match:
-            child_uri = child_match.get("lost_server", "")
-            if child_uri:
-                if recursive:
-                    return _respond(_recurse_to_uri_outgoing(xml_bytes, child_uri))
-                return _respond(_to_xml_response(
-                    RedirectResponse(target=child_uri, source=runtime_state._server_uri), status=200,
-                    upstream_vias=_upstream_vias,
-                ).body)
-            log.warning(
-                "LoST-Sync: child coverage match found but lost_server is empty "
-                "(source=%s) — falling through to local processing",
-                child_match.get("source", ""),
-            )
+    # §3.7.3: child coverage routing, on GIS-holding and routing-only nodes alike.
+    child_server = _child_route(req.civic_address)
+    if child_server:
+        if recursive:
+            return _respond(_recurse_to_server_outgoing(xml_bytes, child_server))
+        return _respond(_to_xml_response(
+            RedirectResponse(
+                target=child_server, source=runtime_state._server_uri,
+                message=_CHILD_REDIRECT_MESSAGE,
+            ), status=200,
+            upstream_vias=_upstream_vias,
+        ).body)
 
     if lifecycle._routing_only:
         if runtime_state._parent_uri:
             if recursive:
                 return _respond(_recurse_outgoing(xml_bytes))
             return _respond(_to_xml_response(
-                RedirectResponse(target=runtime_state._parent_uri, source=runtime_state._server_uri), status=200,
+                _parent_redirect(), status=200,
                 upstream_vias=_upstream_vias,
             ).body)
         return _respond(_to_xml_response(
@@ -740,7 +799,7 @@ async def handle_find_service_async(xml_bytes: bytes, client_addr: Optional[str]
         ))
         return result
 
-    async def _recurse_to_uri_out(request_body: bytes, uri: str) -> bytes:
+    async def _recurse_to_server_out(request_body: bytes, server: str) -> bytes:
         out_qid = generate_query_id()
         emit_log_event(make_query_event(
             timestamp=runtime_state.now(),
@@ -750,7 +809,7 @@ async def handle_find_service_async(xml_bytes: bytes, client_addr: Optional[str]
             call_id=call_id,
             incident_id=incident_tracking_id,
         ))
-        result = await fed_recursion._do_recurse_to_uri_async(request_body, uri)
+        result = await fed_recursion._do_recurse_to_server_async(request_body, server)
         emit_log_event(make_response_event(
             timestamp=runtime_state.now(),
             response_id=out_qid,
@@ -829,14 +888,14 @@ async def handle_find_service_async(xml_bytes: bytes, client_addr: Optional[str]
             req.civic_address.a3, req.civic_address.a4, req.civic_address.a5,
         )
         if child_match:
-            child_uri = child_match.get("lost_server", "")
-            if child_uri:
+            tree_root = fed_coverage.entry_server_name(child_match)
+            if tree_root:
                 return _respond(_to_xml_response(
-                    RedirectResponse(target=child_uri, source=runtime_state._server_uri), status=200,
+                    RedirectResponse(target=tree_root, source=runtime_state._server_uri), status=200,
                     upstream_vias=_upstream_vias,
                 ).body)
             log.warning(
-                "Forest Guide: child coverage match found but lost_server is empty "
+                "Forest Guide: child coverage match found but it names no server "
                 "(source=%s) — returning notFound",
                 child_match.get("source", ""),
             )
@@ -848,32 +907,25 @@ async def handle_find_service_async(xml_bytes: bytes, client_addr: Optional[str]
 
     effective_urn, is_alias = _resolve_service_urn(req.service_urn)
 
-    if fed_coverage._child_coverage and lifecycle._routing_only:
-        child_match = fed_coverage._lookup_child_coverage(
-            req.civic_address.country, req.civic_address.a1, req.civic_address.a2,
-            req.civic_address.a3, req.civic_address.a4, req.civic_address.a5,
-        )
-        if child_match:
-            child_uri = child_match.get("lost_server", "")
-            if child_uri:
-                if recursive:
-                    return _respond(await _recurse_to_uri_out(xml_bytes, child_uri))
-                return _respond(_to_xml_response(
-                    RedirectResponse(target=child_uri, source=runtime_state._server_uri), status=200,
-                    upstream_vias=_upstream_vias,
-                ).body)
-            log.warning(
-                "LoST-Sync: child coverage match found but lost_server is empty "
-                "(source=%s) — falling through to local processing",
-                child_match.get("source", ""),
-            )
+    # §3.7.3: child coverage routing, on GIS-holding and routing-only nodes alike.
+    child_server = _child_route(req.civic_address)
+    if child_server:
+        if recursive:
+            return _respond(await _recurse_to_server_out(xml_bytes, child_server))
+        return _respond(_to_xml_response(
+            RedirectResponse(
+                target=child_server, source=runtime_state._server_uri,
+                message=_CHILD_REDIRECT_MESSAGE,
+            ), status=200,
+            upstream_vias=_upstream_vias,
+        ).body)
 
     if lifecycle._routing_only:
         if runtime_state._parent_uri:
             if recursive:
                 return _respond(await _recurse_out(xml_bytes))
             return _respond(_to_xml_response(
-                RedirectResponse(target=runtime_state._parent_uri, source=runtime_state._server_uri), status=200,
+                _parent_redirect(), status=200,
                 upstream_vias=_upstream_vias,
             ).body)
         return _respond(_to_xml_response(

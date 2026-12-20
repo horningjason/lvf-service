@@ -11,6 +11,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from typing import Optional
+from urllib.parse import urlsplit
 
 import dns.resolver
 import httpx
@@ -30,18 +32,93 @@ log = logging.getLogger(__name__)
 _resolved_urls: dict[str, str] = {}  # cache: input URI → resolved base URL
 
 
-def _has_loop(body: bytes) -> bool:
+def app_unique_string(value: Optional[str]) -> str:
+    """Return the LoST application unique string (DNS name) for `value`.
+
+    RFC 5222 §4 names LoST servers by U-NAPTR application unique string, and
+    §13.3 puts exactly that in <redirect target>, never a URL (spec §3.7.4).
+    A bare name is returned unchanged. A URL — the development form of
+    LVF_PARENT_URI, or a legacy lost_server value — is reduced to its host,
+    which is the closest name available; a URL is not resolvable through
+    U-NAPTR and so has no conformant name of its own.
+    """
+    v = (value or "").strip()
+    if not v:
+        return ""
+    if "://" in v:
+        return (urlsplit(v).hostname or "").rstrip(".")
+    v = v.split("/", 1)[0]
+    if v.count(":") == 1:
+        v = v.split(":", 1)[0]
+    return v.rstrip(".")
+
+
+def _path_vias(body: bytes) -> list[str]:
+    """Return the <via source> values of a request's <path>, in order."""
     try:
         root = etree.fromstring(body, lost_xml._XML_PARSER)
-        path_el = root.find(f"{{{lost_xml._NS_LOST}}}path")
-        if path_el is None:
-            return False
-        return any(
-            via.get("source") == runtime_state._server_uri
-            for via in path_el.findall(f"{{{lost_xml._NS_LOST}}}via")
-        )
     except Exception:
+        return []
+    path_el = root.find(f"{{{lost_xml._NS_LOST}}}path")
+    if path_el is None:
+        return []
+    return [v.get("source", "") for v in path_el.findall(f"{{{lost_xml._NS_LOST}}}via")]
+
+
+def _has_loop(body: bytes) -> bool:
+    return any(via == runtime_state._server_uri for via in _path_vias(body))
+
+
+def _on_path(name: str, body: bytes) -> bool:
+    """Is server `name` this node, or already a <via> in the request's <path>?
+    DNS names compare case-insensitively."""
+    n = app_unique_string(name).lower()
+    if not n:
         return False
+    visited = {app_unique_string(v).lower() for v in _path_vias(body)}
+    visited.add(app_unique_string(runtime_state._server_uri).lower())
+    return n in visited
+
+
+def _loop_error(message: str) -> bytes:
+    return _make_errors_xml("loop", message)
+
+
+def _pre_call_loop(request_body: bytes, target_name: str) -> Optional[bytes]:
+    """D3(a), RFC 5222 §13.1: <loop> when this server is already on the path,
+    or when the server about to be visited is."""
+    if _has_loop(request_body):
+        return _loop_error("Request loop detected — this server has already processed this request")
+    if target_name and _on_path(target_name, request_body):
+        return _loop_error(
+            f"Request loop detected — the next server {app_unique_string(target_name)} "
+            "is already on the request path"
+        )
+    return None
+
+
+def _redirect_loop(request_body: bytes, result: bytes) -> Optional[bytes]:
+    """D3(b): a <redirect> returned during recursion whose target is this node
+    or any server already on the request path is a loop (RFC 5222 §6, §13.1).
+    Any other redirect is passed back unchanged (RFC 5222 §13.3 lets a
+    recursing server decline to follow it; this LVF does not follow, §10)."""
+    try:
+        root = etree.fromstring(result, lost_xml._XML_PARSER)
+    except Exception:
+        return None
+    if root.tag != f"{{{lost_xml._NS_LOST}}}redirect":
+        return None
+    target = root.get("target", "")
+    if not _on_path(target, request_body):
+        return None
+    log.warning(
+        "Recursion: redirect from %s targets %s, which is already on the request path — returning <loop>",
+        root.get("source", "?"), target,
+    )
+    return _loop_error(
+        f"Request loop detected — redirect from {root.get('source', 'upstream server')} "
+        f"targets {app_unique_string(target)}, which is already on the request path"
+    )
 
 
 def _add_via_to_request(body: bytes) -> bytes:
@@ -115,16 +192,40 @@ def _resolve_lost_url(parent_uri: str) -> str:
 
 
 def _do_recurse_sync(request_body: bytes) -> bytes:
-    return _do_recurse_to_uri_sync(request_body, _resolve_lost_url(runtime_state._parent_uri) + "/lost")
+    return _do_recurse_to_server_sync(request_body, runtime_state._parent_uri)
 
 
 async def _do_recurse_async(request_body: bytes) -> bytes:
-    return await _do_recurse_to_uri_async(request_body, _resolve_lost_url(runtime_state._parent_uri) + "/lost")
+    return await _do_recurse_to_server_async(request_body, runtime_state._parent_uri)
 
 
-def _do_recurse_to_uri_sync(request_body: bytes, validate_uri: str) -> bytes:
-    if _has_loop(request_body):
-        return _make_errors_xml("loop", "Request loop detected — this server has already processed this request")
+def _server_lost_url(server: str) -> str:
+    """The /lost URL of a named LoST server: U-NAPTR resolution of the name
+    (a configured URL is used as-is), then /lost appended (§3.10.4)."""
+    return _resolve_lost_url(server) + "/lost"
+
+
+def _do_recurse_to_server_sync(request_body: bytes, server: str) -> bytes:
+    """Recurse to a LoST server given by name (or, for a development
+    LVF_PARENT_URI, by base URL)."""
+    return _do_recurse_to_uri_sync(
+        request_body, _server_lost_url(server), target_name=app_unique_string(server),
+    )
+
+
+async def _do_recurse_to_server_async(
+    request_body: bytes, server: str, query: LoSTQuery = LoSTQuery.findService,
+) -> bytes:
+    return await _do_recurse_to_uri_async(
+        request_body, _server_lost_url(server),
+        target_name=app_unique_string(server), query=query,
+    )
+
+
+def _do_recurse_to_uri_sync(request_body: bytes, validate_uri: str, target_name: Optional[str] = None) -> bytes:
+    loop_err = _pre_call_loop(request_body, target_name or app_unique_string(validate_uri))
+    if loop_err is not None:
+        return loop_err
     modified = _add_via_to_request(request_body)
     _t0 = time.monotonic()
     log.debug("Recursion (sync): POST %s", validate_uri)
@@ -149,9 +250,9 @@ def _do_recurse_to_uri_sync(request_body: bytes, validate_uri: str) -> bytes:
             try:
                 result = resp.content
                 etree.fromstring(result)
-                return result
             except Exception:
                 return _make_errors_xml("serverError", "Target LVF returned unparseable XML")
+            return _redirect_loop(request_body, result) or result
         return _make_errors_xml("serverError", f"Target LVF returned HTTP {resp.status_code}")
     except httpx.TimeoutException:
         elapsed = time.monotonic() - _t0
@@ -170,9 +271,15 @@ def _do_recurse_to_uri_sync(request_body: bytes, validate_uri: str) -> bytes:
         return _make_errors_xml("serverError", "An internal error occurred.")
 
 
-async def _do_recurse_to_uri_async(request_body: bytes, validate_uri: str) -> bytes:
-    if _has_loop(request_body):
-        return _make_errors_xml("loop", "Request loop detected — this server has already processed this request")
+async def _do_recurse_to_uri_async(
+    request_body: bytes,
+    validate_uri: str,
+    target_name: Optional[str] = None,
+    query: LoSTQuery = LoSTQuery.findService,
+) -> bytes:
+    loop_err = _pre_call_loop(request_body, target_name or app_unique_string(validate_uri))
+    if loop_err is not None:
+        return loop_err
     modified = _add_via_to_request(request_body)
     _t0 = time.monotonic()
     log.debug("Recursion (async): POST %s", validate_uri)
@@ -197,20 +304,20 @@ async def _do_recurse_to_uri_async(request_body: bytes, validate_uri: str) -> by
             try:
                 result = resp.content
                 etree.fromstring(result)
-                return result
             except Exception:
                 err = _make_errors_xml("serverError", "Target LVF returned unparseable XML")
                 asyncio.create_task(file_lost_dr(
-                    query=LoSTQuery.findService,
+                    query=query,
                     request_xml=request_body.decode("utf-8", errors="replace"),
                     response_xml=resp.content.decode("utf-8", errors="replace"),
                     problem=LoSTProblem.OtherLoST,
                     severity=ProblemSeverity.Moderate,
                 ))
                 return err
+            return _redirect_loop(request_body, result) or result
         err = _make_errors_xml("serverError", f"Target LVF returned HTTP {resp.status_code}")
         asyncio.create_task(file_lost_dr(
-            query=LoSTQuery.findService,
+            query=query,
             request_xml=request_body.decode("utf-8", errors="replace"),
             response_xml=f"HTTP {resp.status_code}",
             problem=LoSTProblem.OtherLoST,

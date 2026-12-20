@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-import httpx
 from lxml import etree
 
 _NS_LOST = "urn:ietf:params:xml:ns:lost1"
@@ -22,11 +21,16 @@ async def handle(xml_bytes: bytes, client_addr: Optional[str] = None) -> bytes:
     RFC 5222 §11 behaviour:
     - Parse the first recognized location profile (geodetic-2d or civic).
     - Return service URNs whose provisioned boundary polygons contain that location.
+    - A civic location in a child's coverage region is routed to that child
+      first (§3.7.3), on GIS-holding and routing-only nodes alike.
     - If out of coverage and LVF_PARENT_URI is set: redirect (recursive=false)
-      or recurse (recursive=true) to the parent's /lost endpoint.
+      or recurse (recursive=true) to the parent.
     - Routing-only mode (no GIS data) follows the same redirect/recurse logic.
+    Redirect targets are server names, never URLs (§3.7.4).
     """
     import src.lost.find_service as _fs
+    from src.federation import recursion as fed_recursion
+    from src.discrepancy.discrepancy_report import LoSTQuery
     from src.utils import _is_temporally_active
     from src.logging.logger import emit_log_event, make_query_event, make_response_event
     from src.logging.log_events import generate_query_id
@@ -52,7 +56,9 @@ async def handle(xml_bytes: bytes, client_addr: Optional[str] = None) -> bytes:
         ))
         return result
 
-    async def _forward_outgoing(body: bytes, target: str) -> bytes:
+    async def _forward_outgoing(body: bytes, server: str) -> bytes:
+        """Recurse to a named LoST server through the shared recursion path:
+        U-NAPTR resolution, <path>/<via> handling and loop checks (§3.7.4)."""
         out_qid = generate_query_id()
         emit_log_event(make_query_event(
             timestamp=_fs.now(),
@@ -62,7 +68,9 @@ async def handle(xml_bytes: bytes, client_addr: Optional[str] = None) -> bytes:
             call_id=call_id,
             incident_id=incident_tracking_id,
         ))
-        result = await _forward(body, target, server_uri)
+        result = await fed_recursion._do_recurse_to_server_async(
+            body, server, query=LoSTQuery.listServicesByLocation,
+        )
         emit_log_event(make_response_event(
             timestamp=_fs.now(),
             response_id=out_qid,
@@ -142,26 +150,23 @@ async def handle(xml_bytes: bytes, client_addr: Optional[str] = None) -> bytes:
             server_uri,
         ))
 
+    # ── Child coverage routing (§3.7.3), GIS-holding and routing-only nodes ──
+    if civic_fields is not None:
+        child_server = _fs._child_route_fields(
+            civic_fields.get("country"), civic_fields.get("a1"), civic_fields.get("a2"),
+            civic_fields.get("a3"), civic_fields.get("a4"), civic_fields.get("a5"),
+        )
+        if child_server:
+            if recursive:
+                return _respond(await _forward_outgoing(xml_bytes, child_server))
+            return _respond(_redirect(child_server, server_uri))
+
     # ── Routing-only mode (no GIS data loaded) ──────────────────────────────
     if _fs._routing_only:
-        # Civic: try child coverage store first
-        if civic_fields is not None and _fs._child_coverage:
-            child = _fs._lookup_child_coverage(
-                civic_fields.get("country"), civic_fields.get("a1"), civic_fields.get("a2"),
-                civic_fields.get("a3"), civic_fields.get("a4"), civic_fields.get("a5"),
-            )
-            if child:
-                child_lost = _child_lost_uri(child.get("lost_server", ""))
-                if child_lost:
-                    if recursive:
-                        return _respond(await _forward_outgoing(xml_bytes, child_lost))
-                    return _respond(_redirect(child_lost, server_uri))
-
         if parent_uri:
-            parent_lost = parent_uri.rstrip("/") + "/lost"
             if recursive:
-                return _respond(await _forward_outgoing(xml_bytes, parent_lost))
-            return _respond(_redirect(parent_lost, server_uri))
+                return _respond(await _forward_outgoing(xml_bytes, parent_uri))
+            return _respond(_redirect(fed_recursion.app_unique_string(parent_uri), server_uri))
 
         return _respond(_list_response([], location_id, server_uri))
 
@@ -210,10 +215,9 @@ async def handle(xml_bytes: bytes, client_addr: Optional[str] = None) -> bytes:
     # Out-of-coverage: redirect/recurse to parent when available
     if not found_urns:
         if parent_uri:
-            parent_lost = parent_uri.rstrip("/") + "/lost"
             if recursive:
-                return _respond(await _forward_outgoing(xml_bytes, parent_lost))
-            return _respond(_redirect(parent_lost, server_uri))
+                return _respond(await _forward_outgoing(xml_bytes, parent_uri))
+            return _respond(_redirect(fed_recursion.app_unique_string(parent_uri), server_uri))
         # No parent: return empty service list (no services at this location)
         return _respond(_list_response([], location_id, server_uri))
 
@@ -308,46 +312,3 @@ def _apply_service_filter(urns: list[str], parent: Optional[str]) -> list[str]:
         u for u in urns
         if u.lower() == parent_lower or u.lower().startswith(prefix)
     )
-
-
-def _child_lost_uri(child_uri: str) -> str:
-    """Return the child's /lost endpoint, normalising legacy /validate URIs."""
-    base = child_uri.rstrip("/")
-    for suffix in ("/lost", "/validate"):
-        if base.endswith(suffix):
-            base = base[: -len(suffix)]
-            break
-    return base + "/lost"
-
-
-async def _forward(xml_bytes: bytes, target_uri: str, server_uri: str) -> bytes:
-    """Forward listServicesByLocation request to target and return raw XML bytes.
-
-    Uses the same outbound TLS context as every other peer-directed call in
-    src/federation/ (recursion, sync push/pull). This call previously passed
-    no `verify=` at all, which left httpx verifying against certifi's bundle:
-    against LVF's self-signed federation CA that FAILS the handshake rather
-    than silently accepting an unverified peer, so LVF_TLS_MODE=tls/mtls
-    deployments could not forward listServicesByLocation to a peer at all.
-    """
-    # Function-local to match this module's convention for src.* imports.
-    from src.utils import outbound_ssl_context
-
-    try:
-        async with httpx.AsyncClient(timeout=10.0, verify=outbound_ssl_context()) as client:
-            resp = await client.post(
-                target_uri,
-                content=xml_bytes,
-                headers={"Content-Type": "application/lost+xml"},
-            )
-        if resp.status_code == 200:
-            try:
-                etree.fromstring(resp.content)
-                return resp.content
-            except etree.XMLSyntaxError:
-                return _errors("serverError", "Remote server returned unparseable XML", server_uri)
-        return _errors("serverError", f"Remote server returned HTTP {resp.status_code}", server_uri)
-    except httpx.TimeoutException:
-        return _errors("serverTimeout", "Request to remote server timed out", server_uri)
-    except Exception as exc:
-        return _errors("serverError", f"Could not reach remote server: {exc}", server_uri)

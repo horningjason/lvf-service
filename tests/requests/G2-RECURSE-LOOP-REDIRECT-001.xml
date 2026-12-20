@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+Federation (spec 3.7.4, decision D3(b)) - the node forwards to child-b as in
+G2-RECURSE-CHILD-001, and child-b answers with a <redirect> whose target is THIS node.
+That is the shape of demo-portal test 5's response (the Forest Guide redirected the
+recursing parent back to itself).
+
+Expected: <errors><loop> from this node, not the redirect.
+-->
+<findService xmlns="urn:ietf:params:xml:ns:lost1" validateLocation="true" recursive="true">
+  <location id="L1" profile="civic">
+    <civicAddress xmlns="urn:ietf:params:xml:ns:pidf:geopriv10:civicAddr">
+      <country>US</country>
+      <A1>ND</A1>
+      <A2>Cass County</A2>
+      <A3>Fargo</A3>
+      <RD>Main</RD>
+      <STS>Avenue</STS>
+      <HNO>100</HNO>
+    </civicAddress>
+  </location>
+  <service>urn:service:sos</service>
+</findService>

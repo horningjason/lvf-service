@@ -1,0 +1,57 @@
+{
+  "description": "own coverage and child claim tie -> child wins",
+  "child_coverage": [
+    {
+      "source": "$SERVER_URI$",
+      "source_id": "{00000000-0000-0000-0000-0000000a0001}",
+      "last_updated": "2026-01-01T00:00:00Z",
+      "expires": "NO-EXPIRATION",
+      "service": "urn:service:sos",
+      "profile": "civic",
+      "lost_server": "$SERVER_URI$",
+      "civic_addresses": [
+        {
+          "country": "US",
+          "a1": "ND",
+          "a2": "Cass County",
+          "a3": "*",
+          "a4": "*",
+          "a5": "*"
+        },
+        {
+          "country": "US",
+          "a1": "ND",
+          "a2": "Burleigh County",
+          "a3": "*",
+          "a4": "*",
+          "a5": "*"
+        }
+      ]
+    },
+    {
+      "source": "child-b.lvf.example.com",
+      "source_id": "{00000000-0000-0000-0000-0000000b0001}",
+      "last_updated": "2026-01-01T00:00:00Z",
+      "expires": "NO-EXPIRATION",
+      "service": "urn:service:sos",
+      "profile": "civic",
+      "lost_server": "child-b.lvf.example.com",
+      "civic_addresses": [
+        {
+          "country": "US",
+          "a1": "ND",
+          "a2": "Burleigh County",
+          "a3": "Bismarck",
+          "a4": "*",
+          "a5": "*"
+        }
+      ]
+    }
+  ],
+  "peers": {
+    "child-b.lvf.example.com": {
+      "url": "https://child-b.lvf.example.com:8443",
+      "reply": "<findServiceResponse xmlns=\"urn:ietf:params:xml:ns:lost1\"><mapping expires=\"NO-CACHE\" lastUpdated=\"2026-01-01T00:00:00Z\" source=\"child-b.lvf.example.com\" sourceId=\"{CHILD-B-MAPPING-0001}\"><displayName xml:lang=\"en\">CHILD B PSAP</displayName><service>urn:service:sos</service><uri>sip:sos@child-b.example.com</uri><serviceNumber>911</serviceNumber></mapping><locationValidation><valid>ca:country ca:A1 ca:A2 ca:A3 ca:RD ca:STS ca:HNO</valid></locationValidation><locationUsed id=\"L1\"/></findServiceResponse>"
+    }
+  }
+}

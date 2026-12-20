@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+Federation (spec 3.7.3, decision D1 tie rule) - an address INSIDE this node's own GIS
+(the G2-SSAP-VALID-002 address, which validates locally) that child-b also claims at
+(US, ND, Burleigh County, Bismarck). This node's own coverage claims Bismarck at the same
+specificity, and at equal specificity the child wins. recursive="true".
+
+Expected: answered by child-b (sourceId {CHILD-B-MAPPING-0001}, path [this node, child-b]),
+not by local GIS.
+-->
+<findService xmlns="urn:ietf:params:xml:ns:lost1" validateLocation="true" recursive="true">
+  <location id="L1" profile="civic">
+    <civicAddress xmlns="urn:ietf:params:xml:ns:pidf:geopriv10:civicAddr">
+      <country>US</country>
+      <A1>ND</A1>
+      <A2>Burleigh County</A2>
+      <A3>Bismarck</A3>
+      <RD>Monreo</RD>
+      <STS>Drive</STS>
+      <HNO>3702</HNO>
+    </civicAddress>
+  </location>
+  <service>urn:service:sos</service>
+</findService>

@@ -13,6 +13,7 @@ import datetime
 import json
 import logging
 import os
+import re
 import threading
 import time
 from contextlib import contextmanager
@@ -81,7 +82,7 @@ def _read_child_coverage_file() -> list[dict]:
     try:
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
-        return _filter_permitted_entries(data) if isinstance(data, list) else []
+        return _normalize_entries(_filter_permitted_entries(data)) if isinstance(data, list) else []
     except Exception as exc:
         log.warning("LoST-Sync: could not load child coverage store from %s: %s", path, exc)
         return []
@@ -95,7 +96,7 @@ def _load_child_coverage() -> None:
     try:
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
-        fresh = _filter_permitted_entries(data) if isinstance(data, list) else []
+        fresh = _normalize_entries(_filter_permitted_entries(data)) if isinstance(data, list) else []
     except Exception as exc:
         log.warning("LoST-Sync: could not load child coverage store from %s: %s", path, exc)
         return
@@ -481,6 +482,53 @@ def _upsert_child_coverage(parsed: dict, target: Optional[list] = None) -> bool:
     return True
 
 
+def _is_own_entry(entry: dict) -> bool:
+    """Does this coverage entry describe THIS node (a root AMS provisioning
+    entry, §3.9)? Such entries are published upstream but never used to route
+    this node's own queries (§3.7.3) — routing on them sends a query to itself."""
+    me = (runtime_state._server_uri or "").strip().lower()
+    return bool(me) and (entry.get("source") or "").strip().lower() == me
+
+
+def _is_server_name(value: str) -> bool:
+    """True for a bare LoST application unique string (RFC 5222 §15
+    appUniqueString pattern), False for a URL or anything else."""
+    return bool(value) and re.fullmatch(r"([a-zA-Z0-9\-]+\.)+[a-zA-Z0-9]+", value) is not None
+
+
+def entry_server_name(entry: dict) -> str:
+    """The next-hop LoST server for a coverage entry, as an application unique
+    string (§3.7.4). `lost_server` holds it; an entry persisted by an earlier
+    version may hold a URL there instead, in which case the mapping's `source`
+    — the server that asserted the region — is used."""
+    ls = (entry.get("lost_server") or "").strip()
+    if _is_server_name(ls):
+        return ls
+    return (entry.get("source") or "").strip()
+
+
+def _normalize_entries(entries: list[dict]) -> list[dict]:
+    """Rewrite legacy URL-valued `lost_server` fields to the server name
+    (entry_server_name). Returns a new list; changed entries are copies."""
+    out: list[dict] = []
+    for entry in entries:
+        ls = entry.get("lost_server") if isinstance(entry, dict) else None
+        if ls and not _is_server_name(str(ls).strip()):
+            fixed = dict(entry)
+            fixed["lost_server"] = entry_server_name(entry)
+            # DEBUG: root-AMS provisioning files may legitimately still carry
+            # a URL here (ignored, §3.9.2), and this runs on every store read.
+            log.debug(
+                "LoST-Sync: coverage entry source=%s sourceId=%s — lost_server %r is not a "
+                "server name; using %r (§3.7.4)",
+                entry.get("source", ""), entry.get("source_id", ""), ls, fixed["lost_server"],
+            )
+            out.append(fixed)
+        else:
+            out.append(entry)
+    return out
+
+
 def _lookup_child_coverage(
     country: Optional[str],
     a1: Optional[str],
@@ -489,6 +537,25 @@ def _lookup_child_coverage(
     a4: Optional[str] = None,
     a5: Optional[str] = None,
 ) -> Optional[dict]:
+    match = _lookup_child_coverage_scored(country, a1, a2, a3, a4, a5)
+    return match[0] if match else None
+
+
+def _lookup_child_coverage_scored(
+    country: Optional[str],
+    a1: Optional[str],
+    a2: Optional[str],
+    a3: Optional[str] = None,
+    a4: Optional[str] = None,
+    a5: Optional[str] = None,
+    exclude_own: bool = False,
+) -> Optional[tuple[dict, int]]:
+    """Longest-prefix match against civic child coverage. Returns
+    (entry, specificity) or None. Specificity counts A3 (a specific value or
+    the empty "no municipality" value), A4 and A5, the same scale as
+    gis.provisioning.civic_coverage_specificity(). With exclude_own, this
+    node's own provisioning entries are skipped (§3.7.3). Among entries of
+    equal specificity the first in store order wins."""
     def norm(v: Optional[str]) -> Optional[str]:
         return v.upper() if v else None
 
@@ -502,6 +569,8 @@ def _lookup_child_coverage(
 
     for entry in _child_coverage:
         if entry.get("profile") != "civic":
+            continue
+        if exclude_own and _is_own_entry(entry):
             continue
         tuples = entry.get("civic_addresses") or []
 
@@ -547,7 +616,9 @@ def _lookup_child_coverage(
             best_specificity = entry_best
             best_entry = entry
 
-    return best_entry
+    if best_entry is None:
+        return None
+    return best_entry, best_specificity
 
 
 # ---------------------------------------------------------------------------
@@ -574,7 +645,9 @@ def _validate_ams_civic_file(path: str) -> Optional[list]:
         log.error("AMS: ams_civic_coverage.json must be a non-empty JSON array")
         return None
 
-    _ENTRY_REQUIRED = {"source", "source_id", "last_updated", "expires", "service", "profile", "lost_server"}
+    # lost_server is optional and unused (§3.9.2): it never goes on the wire,
+    # and this node's own entries are not used for routing (§3.7.3).
+    _ENTRY_REQUIRED = {"source", "source_id", "last_updated", "expires", "service", "profile"}
     _ADDR_REQUIRED  = {"country", "a1", "a2"}
 
     for i, entry in enumerate(data):
@@ -629,7 +702,9 @@ def _validate_ams_geodetic_file(path: str) -> Optional[list]:
         log.error("AMS: ams_geodetic_coverage.json must be a non-empty JSON array")
         return None
 
-    _ENTRY_REQUIRED = {"source", "source_id", "last_updated", "expires", "service", "profile", "lost_server"}
+    # lost_server is optional and unused (§3.9.2): it never goes on the wire,
+    # and this node's own entries are not used for routing (§3.7.3).
+    _ENTRY_REQUIRED = {"source", "source_id", "last_updated", "expires", "service", "profile"}
 
     for i, entry in enumerate(data):
         if not isinstance(entry, dict):

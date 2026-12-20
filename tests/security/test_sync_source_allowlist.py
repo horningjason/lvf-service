@@ -209,7 +209,9 @@ def test_permitted_pair_is_accepted(sync_env, monkeypatch):
     entries = store()
     assert keys(entries) == {(CHILD1, CHILD1_ID)}
     assert entries[0]["profile"] == "civic"
-    assert entries[0]["lost_server"] == CHILD1_URI
+    # The routing destination is the pushing child's server name (§3.7.4),
+    # not the <uri> it sent.
+    assert entries[0]["lost_server"] == CHILD1
 
 
 # ===========================================================================
@@ -281,7 +283,7 @@ def test_rejected_push_does_not_capture_routing(sync_env, monkeypatch):
     """The reason any of this matters: _lookup_child_coverage feeds
     find_service.py's redirect/recurse decision before Gate 0. After a rejected
     hijack, the lookup for the targeted address must still resolve to the
-    legitimate child and its URI."""
+    legitimate child and its server name."""
     allow(monkeypatch, CHILD1 + "|" + CHILD1_ID)
     run_sync(push_body(mapping_xml(CHILD1, CHILD1_ID)))
 
@@ -294,7 +296,7 @@ def test_rejected_push_does_not_capture_routing(sync_env, monkeypatch):
     assert match is not None
     assert match["source"] == CHILD1
     assert match["source_id"] == CHILD1_ID
-    assert match["lost_server"] == CHILD1_URI
+    assert match["lost_server"] == CHILD1
 
 
 # ===========================================================================
@@ -462,6 +464,10 @@ def test_allowlisted_pair_accepted_from_any_peer_is_the_residual_gap(sync_env, m
 
     When that lands, this test SHOULD start failing — that is the signal to
     replace it with an assertion that the wrong peer is rejected.
+
+    What the gap no longer includes (§3.7.4): the peer cannot choose WHERE the
+    region's queries go. The mapping's <uri> is ignored for routing; the
+    destination is the allowlisted source's own server name.
     """
     allow(monkeypatch, CHILD1 + "|" + CHILD1_ID + "|" + CHILD1)
 
@@ -472,4 +478,5 @@ def test_allowlisted_pair_accepted_from_any_peer_is_the_residual_gap(sync_env, m
 
     assert b"pushMappingsResponse" in response.body
     assert keys(store()) == {(CHILD1, CHILD1_ID)}
-    assert store()[0]["lost_server"] == EVIL_URI
+    assert store()[0]["lost_server"] == CHILD1
+    assert store()[0]["lost_server"] != EVIL_URI

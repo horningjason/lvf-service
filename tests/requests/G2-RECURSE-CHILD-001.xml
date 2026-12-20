@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+Federation (spec 3.7.3, decision D1) - reproduces demo-portal test 5 (2026-12-20).
+
+A GIS-holding node (this LVF) whose own GIS does not cover Cass County holds a child
+coverage entry for (US, ND, Cass County, Fargo) asserted by child-b.lvf.example.com,
+plus its own root-AMS provisioning entry claiming Cass County (which must NOT be used
+to route: it names this node). recursive="true".
+
+Expected: the request is forwarded to child-b (stub peer, see
+tests/regression/fixtures/G2-RECURSE-CHILD-001.json) and child-b's answer is returned:
+mapping sourceId {CHILD-B-MAPPING-0001}, path = [this node, child-b]. Before the fix
+the node validated locally, found Cass out of coverage and escalated to LVF_PARENT_URI.
+-->
+<findService xmlns="urn:ietf:params:xml:ns:lost1" validateLocation="true" recursive="true">
+  <location id="L1" profile="civic">
+    <civicAddress xmlns="urn:ietf:params:xml:ns:pidf:geopriv10:civicAddr">
+      <country>US</country>
+      <A1>ND</A1>
+      <A2>Cass County</A2>
+      <A3>Fargo</A3>
+      <RD>Main</RD>
+      <STS>Avenue</STS>
+      <HNO>100</HNO>
+    </civicAddress>
+  </location>
+  <service>urn:service:sos</service>
+</findService>

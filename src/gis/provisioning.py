@@ -311,6 +311,49 @@ def _derive_civic_coverage(now: datetime.datetime) -> None:
     log.info("Derived civic coverage region: %d entries", len(_civic_coverage))
 
 
+def civic_coverage_specificity(
+    country: Optional[str],
+    a1: Optional[str],
+    a2: Optional[str],
+    a3: Optional[str] = None,
+    a4: Optional[str] = None,
+    a5: Optional[str] = None,
+) -> int:
+    """Best longest-prefix specificity at which this node's own civic coverage
+    region (§3.3.2) matches the submitted admin tuple, or -1 for no match.
+
+    Same matching and scoring as lookup_civic_coverage(), but boundary
+    conflicts are irrelevant here: the question is only whether, and how
+    specifically, this node claims the area, for comparison with a child
+    claim (§3.7.3). The scale is the one _lookup_child_coverage_scored() uses.
+    """
+    if not all([country, a1, a2]):
+        return -1
+
+    def norm(v): return v.upper() if v else None
+
+    c, s, co = norm(country), norm(a1), norm(a2)
+    a3n, a4n, a5n = norm(a3), norm(a4), norm(a5)
+    best = -1
+    for entry in _civic_coverage:
+        if norm(entry.country) != c or norm(entry.a1) != s or norm(entry.a2) != co:
+            continue
+        a3_wildcard = entry.a3 == "*"
+        if not a3_wildcard and norm(entry.a3) != a3n:
+            continue
+        if entry.a4 is not None and norm(entry.a4) != a4n:
+            continue
+        if entry.a5 is not None and norm(entry.a5) != a5n:
+            continue
+        spec = (
+            (0 if a3_wildcard else 1)
+            + (1 if entry.a4 is not None else 0)
+            + (1 if entry.a5 is not None else 0)
+        )
+        best = max(best, spec)
+    return best
+
+
 def lookup_civic_coverage(
     country: Optional[str],
     a1: Optional[str],

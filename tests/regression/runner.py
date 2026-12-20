@@ -46,8 +46,15 @@ _NS_CA  = "urn:ietf:params:xml:ns:pidf:geopriv10:civicAddr"
 # src/lost/wire/lost_xml.py's _NS_CA — they must be identical.
 
 
-def _dispatch(xml_bytes: bytes) -> bytes:
-    """Route to the correct handler based on the root element."""
+def _dispatch(xml_bytes: bytes, name: str | None = None) -> bytes:
+    """Route to the correct handler based on the root element, with the test's
+    federation fixture applied when it has one (tests/regression/_federation.py)."""
+    from tests.regression import _federation
+    with _federation.applied(name):
+        return _dispatch_inner(xml_bytes)
+
+
+def _dispatch_inner(xml_bytes: bytes) -> bytes:
     try:
         root = etree.fromstring(xml_bytes)
     except etree.XMLSyntaxError:
@@ -382,7 +389,7 @@ def run_tests(test_names: list[str] | None = None) -> int:
         print(f"\nREQUEST:\n{_pretty_xml(request_bytes)}")
 
         try:
-            actual_bytes = _dispatch(request_bytes)
+            actual_bytes = _dispatch(request_bytes, name)
         except Exception as exc:
             print(f"ACTUAL RESPONSE:\n(handler raised: {exc})")
             print("\nERROR")
