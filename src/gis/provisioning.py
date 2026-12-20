@@ -32,6 +32,7 @@ from i3_fe_core.gis import DatasetCache
 from src.gis import records as gis_records
 from src.utils import _is_temporally_active
 from src.validation import response_assembly
+from src.validation.gate2 import _rcl_side_excluded
 from src.validation.models import (
     CivicAddress,
     CivicCoverageEntry,
@@ -252,16 +253,11 @@ def _derive_civic_coverage(now: datetime.datetime) -> None:
 
     for record in active_rcl:
         for side in ("L", "R"):
-            # STA-006.3 §5.76/5.77: Parity "Z" means "Address Range 0-0" —
-            # the side carries no addresses, so it contributes no coverage.
-            # A 0-0 range is treated the same regardless of Parity. Valid_L/
-            # Valid_R is deliberately not consulted: Valid = N sides still
-            # contribute.
-            if side == "L":
-                parity, from_addr, to_addr = record.parity_l, record.fromaddr_l, record.toaddr_l
-            else:
-                parity, from_addr, to_addr = record.parity_r, record.fromaddr_r, record.toaddr_r
-            if parity == "Z" or (from_addr == 0 and to_addr == 0):
+            # A side with Parity "Z" or a 0-0 range carries no addresses
+            # (STA-006.3 §5.76/5.77), so it contributes no coverage — the same
+            # exclusion Gate 2 applies (spec §6.6.2). Valid_L/Valid_R is
+            # deliberately not consulted: Valid = N sides still contribute.
+            if _rcl_side_excluded(record, side):
                 continue
             geom = record.geometry
             if geom is None:
@@ -322,8 +318,8 @@ def civic_coverage_specificity(
     """Best longest-prefix specificity at which this node's own civic coverage
     region (§3.3.2) matches the submitted admin tuple, or -1 for no match.
 
-    Same matching and scoring as lookup_civic_coverage(), but boundary
-    conflicts are irrelevant here: the question is only whether, and how
+    Same matching and scoring as lookup_civic_coverage(), but which boundary
+    wins a tie is irrelevant here: the question is only whether, and how
     specifically, this node claims the area, for comparison with a child
     claim (§3.7.3). The scale is the one _lookup_child_coverage_scored() uses.
     """
@@ -370,9 +366,12 @@ def lookup_civic_coverage(
     c, s, co = norm(country), norm(a1), norm(a2)
     a3n, a4n, a5n = norm(a3), norm(a4), norm(a5)
 
+    # Longest-prefix match. Entries tied at the best specificity are all in
+    # this node's coverage, so a tie never means "out of coverage": it goes to
+    # the lowest boundary NGUID (string comparison), the same tie-break
+    # _derive_civic_coverage() uses when assigning a tuple to a boundary.
     best: Optional[CivicCoverageEntry] = None
     best_specificity = -1
-    conflict = False
 
     for entry in _civic_coverage:
         if norm(entry.country) != c or norm(entry.a1) != s or norm(entry.a2) != co:
@@ -397,13 +396,10 @@ def lookup_civic_coverage(
         if specificity > best_specificity:
             best_specificity = specificity
             best = entry
-            conflict = False
-        elif specificity == best_specificity:
-            best_nguid = best.boundary.nguid if best else None
-            entry_nguid = entry.boundary.nguid
-            if best_nguid is None or entry_nguid is None or best_nguid != entry_nguid:
-                conflict = True
+        elif specificity == best_specificity and best is not None:
+            best_nguid = (best.boundary.nguid if best.boundary else None) or ""
+            entry_nguid = (entry.boundary.nguid if entry.boundary else None) or ""
+            if entry_nguid < best_nguid:
+                best = entry
 
-    if conflict:
-        return None
     return best

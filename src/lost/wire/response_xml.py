@@ -116,7 +116,7 @@ def _serialize_find_service_response(
             f"{{{lost_xml._NS_PLANNED}}}revalidateAfter",
             nsmap={"planned": lost_xml._NS_PLANNED},
         )
-        planned_el.text = resp.revalidate_after or "NO-EXPIRATION"
+        planned_el.text = _xs_datetime(resp.revalidate_after) or "NO-EXPIRATION"
 
     if resp.complete_location_record is not None:
         _serialize_complete_location(lv_el, resp.complete_location_record)
