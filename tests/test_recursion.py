@@ -10,7 +10,7 @@ Run with:
 
 Prerequisites:
     - LVF_PARENT_URI set to the base URL of a running parent LVF instance
-      (e.g. LVF_PARENT_URI=http://192.168.1.69:8001 in .env)
+      (e.g. LVF_PARENT_URI=http://<parent-lvf-host>:8001 in .env)
     - The parent LVF must be provisioned and accepting requests at /lost
     - The test addresses (Cass County, ND) must be outside THIS LVF's coverage
       region so that the OOC redirect/recurse path is exercised
