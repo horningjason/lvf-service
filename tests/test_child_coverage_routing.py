@@ -358,7 +358,7 @@ def test_forest_guide_redirect_target_is_server_name(node, monkeypatch):
 @pytest.mark.parametrize("value,expected", [
     ("lvf-child.example.com", "lvf-child.example.com"),
     ("http://lvf-parent.example.com/lost", "lvf-parent.example.com"),
-    ("https://192.168.1.70:8101", "192.168.1.70"),
+    ("https://192.0.2.70:8101", "192.0.2.70"),
     ("lvf-fg.example.com/lost", "lvf-fg.example.com"),
     ("", ""),
 ])
@@ -367,8 +367,8 @@ def test_app_unique_string(value, expected):
 
 
 def test_parent_redirect_target_from_url_parent_uri(node, monkeypatch):
-    monkeypatch.setattr(runtime_state, "_parent_uri", "https://192.168.1.70:8101")
-    assert fs._parent_redirect().target == "192.168.1.70"
+    monkeypatch.setattr(runtime_state, "_parent_uri", "https://192.0.2.70:8101")
+    assert fs._parent_redirect().target == "192.0.2.70"
 
 
 def test_ams_file_without_lost_server_is_valid(tmp_path):
