@@ -19,7 +19,7 @@ the local-editable-checkout workflow for changes spanning both repos.
 
 The regression suite compares each request in `tests/requests/` against a golden file.
 
-```powershell
+```bash
 # Run all tests
 python -m tests.regression.runner
 

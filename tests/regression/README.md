@@ -49,7 +49,7 @@ tests/
 
 ## Running the tests
 
-```powershell
+```bash
 # Run all tests
 python -m tests.regression.runner
 
@@ -63,7 +63,7 @@ Exit code is `0` if all tests pass, `1` if any fail or any golden file is missin
 
 ## Seeding golden files (run once only)
 
-```powershell
+```bash
 # Seed all test inputs (skips any that already have a golden file)
 python -m tests.regression.seed
 

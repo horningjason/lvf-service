@@ -34,7 +34,7 @@ queries relevant to LVF and location validation.
 
 ## Quick Start — Docker (Recommended)
 
-Docker provides a simple cross-platform way to run the LVF on Windows, macOS, and Linux. Windows and macOS users typically use [Docker Desktop](https://www.docker.com/products/docker-desktop/), while Linux users can use either Docker Desktop or Docker Engine.
+Docker provides a simple cross-platform way to run the LVF on macOS, Linux, and Windows. macOS and Windows users typically use [Docker Desktop](https://www.docker.com/products/docker-desktop/), while Linux users can use either Docker Desktop or Docker Engine.
 
 ```bash
 # 1. Clone the repository
@@ -77,7 +77,7 @@ without rebuilding the image.
 > ```bash
 > sudo chown -R 1000:1000 ./data
 > ```
-> Windows (Docker Desktop with WSL 2) and macOS (Docker Desktop) handle volume ownership
+> macOS (Docker Desktop) and Windows (Docker Desktop with WSL 2) handle volume ownership
 > transparently — no `chown` is needed on those platforms.
 
 ---
@@ -98,9 +98,9 @@ uv venv
 uv pip sync requirements.txt
 
 # Activate it once per shell
+source .venv/bin/activate       # macOS / Linux
 .venv\Scripts\Activate.ps1      # Windows PowerShell
 source .venv/Scripts/activate   # Windows Git Bash
-source .venv/bin/activate       # macOS / Linux
 
 # 4. Configure environment
 cp .env.example .env
@@ -121,7 +121,7 @@ the current directory, so deactivate a sibling service's venv first, or pass
 
 **Changing dependencies.** `requirements.in` lists the packages this service
 uses directly, and is the file to edit. `requirements.txt` is generated from it
-and pins every package, indirect ones included, for Windows and Linux alike;
+and pins every package, indirect ones included, for macOS, Linux and Windows alike;
 do not edit it by hand. After changing `requirements.in`:
 
 ```bash
@@ -162,7 +162,7 @@ rewritten to `git+ssh://`).
 **Developing against an unreleased core change.** If a change spans both repos (e.g. LVF needs a
 new core notifier before it's tagged), point the venv at a local checkout instead of the pinned tag:
 
-```powershell
+```bash
 # Clone i3-fe-core as a sibling directory of lvf-service, then:
 uv pip install -e ../i3-fe-core
 ```

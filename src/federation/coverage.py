@@ -21,7 +21,7 @@ from typing import Optional
 
 try:
     import fcntl as _fcntl  # POSIX only — used for cross-process file locks
-except ImportError:  # pragma: no cover - Windows dev path
+except ImportError:  # pragma: no cover - Windows
     _fcntl = None  # type: ignore[assignment]
 
 from src import runtime_state
@@ -126,8 +126,8 @@ def _save_child_coverage_list(entries: list[dict]) -> None:
 def _coverage_file_lock():
     """Exclusive cross-process lock guarding the read-modify-write of the coverage
     file. The lock is taken on a dedicated `.lock` sidecar file (never the data
-    file, which is replaced via os.replace). On platforms without fcntl (Windows
-    dev), this is a no-op — multi-worker deployment targets POSIX/containers."""
+    file, which is replaced via os.replace). On platforms without fcntl
+    (Windows), this is a no-op — multi-worker deployment targets POSIX/containers."""
     if _fcntl is None:
         yield
         return
@@ -242,7 +242,7 @@ def _acquire_leadership() -> bool:
     """Try to become the single leader worker via a non-blocking exclusive file
     lock. The leader runs the SIP notifier and boot-time startup sync; others
     skip them. The lock fd is kept open for the process lifetime so the lock is
-    not released. On platforms without fcntl (Windows dev = single process),
+    not released. On platforms without fcntl (Windows = single process),
     this node is always the leader."""
     global _leader_lock_fd, _is_leader
     if _fcntl is None:
